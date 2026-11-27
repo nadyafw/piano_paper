@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Piano Kertas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--ground:#e8edf1;--ink:#0f2338;--paper:#fbfcfd;--mark:#ffd43b;--line:#c3ced8;--muted:#51647a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:clamp(28px,6vw,44px);line-height:1.05;margin:0 0 4px;font-weight:800;letter-spacing:-.02em}
+.sub{margin:0 0 16px;color:var(--muted)}
+.stage{position:relative;border:2px solid var(--ink);border-radius:14px;overflow:hidden;min-height:260px;background:linear-gradient(var(--line) 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/24px 24px,var(--paper)}
+.ph{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted)}
+video{display:none;width:100%;height:auto}
+.live video{display:block}.live .ph{display:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.hint{margin:14px 0 4px;font-weight:600;min-height:1.5em}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:10px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer}
+button.pri{background:var(--ink);color:var(--paper)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:3px solid #1f5eff;outline-offset:2px}
+#now{font-size:28px;min-width:3ch}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 20px;margin-top:8px}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted)}
+label.row{flex-direction:row;align-items:center;gap:8px}
+input[type=range]{width:100%;accent-color:var(--ink)}
+.tips{margin:18px 0 0;padding-left:20px;font-size:14px;color:var(--muted)}
+select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;background:var(--paper);color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+<h1>Piano Kertas</h1>
+<p class="sub">Gambar tuts di kertas, arahkan kamera, lalu mainkan dengan jari.</p>
+<div class="stage" id="stage">
+  <div class="ph">Kamera belum menyala.<br>Cetak template piano kertas (A4 landscape, skala 100%), lalu tekan “Nyalakan kamera”.</div>
+  <video id="video" playsinline muted></video>
+  <canvas id="ov"></canvas>
+</div>
+<p class="hint" id="hint" aria-live="polite"></p>
+<div class="bar">
+  <button class="pri" id="bCam">Nyalakan kamera</button>
+  <button id="bSw" disabled>Ganti kamera</button>
+  <button id="bTest">Tes suara</button>
+  <button id="bCal" disabled>Kalibrasi</button>
+  <button id="bClr" disabled>Hapus kotak</button>
+  <strong id="now"></strong>
+</div>
+<div class="set">
+  <label>Template<select id="pre"><option value="12">12 tuts (1 lembar, mulai C4)</option><option value="36">61 tuts (3 lembar, C2–C7)</option></select></label>
+  <label>Jumlah tuts: <b id="nv">12</b><input id="nK" type="range" min="5" max="36" value="12"></label>
+  <label>Sensitivitas: <b id="sv">5</b><input id="sens" type="range" min="1" max="10" value="5"></label>
+  <label class="row"><input id="blk" type="checkbox" checked> Tuts hitam</label>
+  <label class="row"><input id="flip" type="checkbox"> Balik urutan nada kiri–kanan</label>
+</div>
+<ul class="tips">
+  <li>Letakkan kamera di tempat stabil dengan cahaya merata. Jangan geser setelah kalibrasi.</li>
+  <li>Template 61 tuts: sambung 3 lembar PDF, lalu pasang iPhone sekitar 70–80 cm di atas meja.</li>
+  <li>Tarik kotak tepat mengikuti garis tepi keyboard di template.</li>
+  <li>Tekan tuts putih di bagian bawah (di bawah tuts hitam), tuts hitam di bagian tengahnya.</li>
+  <li>Nada bunyi sendiri: turunkan sensitivitas. Tidak bunyi saat ditekan: naikkan.</li>
+</ul>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage');
+const proc=document.createElement('canvas'),pc=proc.getContext('2d',{willReadFrequently:true});
+const NAMES=['Do','Re','Mi','Fa','Sol','La','Si'],STEPS=[0,2,4,5,7,9,11];
+const HINTS={idle:'Nyalakan kamera, lalu arahkan ke kertas bergambar tuts.',live:'Tarik kotak dari pojok kiri atas ke pojok kanan bawah gambar keyboard.',drawn:'Jauhkan tangan dari kertas, lalu tekan Kalibrasi.',cal:'Jauhkan tangan dari kertas sebentar…',ready:'Siap. Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.'};
+let stream,facing='environment',actx,master,rect=null,drag=null,base=null,acc=null,calN=0,state='idle';
+let nKeys=12,baseMidi=60,black=true,sens=5,flip=false,down=[],last=[],cov=[],voices=[];
+
+function setState(s){
+  state=s;$('#hint').textContent=HINTS[s];
+  $('#bSw').disabled=s==='idle';
+  $('#bCal').disabled=!(s==='drawn'||s==='ready');
+  $('#bClr').disabled=!rect;
+  stage.classList.toggle('live',s!=='idle');
+}
+const HAS_B=[1,1,0,1,1,1,0],BW=.6,BH=.6;
+let keys=[];
+function build(){
+  releaseAll();keys=[];
+  const n=nKeys,wm=p=>baseMidi+12*Math.floor(p/7)+STEPS[p%7];
+  for(let c=0;c<n;c++){const p=flip?n-1-c:c;keys.push({x0:c/n,x1:(c+1)/n,y0:black?BH+.08:0,y1:black?.98:1,midi:wm(p),name:NAMES[p%7]+(p%7?'':baseMidi/12-1+Math.floor(p/7))})}
+  if(black)for(let c=0;c<n-1;c++){const p=flip?n-2-c:c;if(!HAS_B[p%7])continue;keys.push({x0:(c+1-BW/2)/n,x1:(c+1+BW/2)/n,y0:.02,y1:BH-.02,midi:wm(p)+1,name:NAMES[p%7]+'#'})}
+}
+function noteOn(k){
+  const f=440*Math.pow(2,(keys[k].midi-69)/12),t=actx.currentTime;
+  const out=actx.createGain();
+  out.gain.setValueAtTime(0,t);
+  out.gain.linearRampToValueAtTime(.6,t+.008);
+  out.gain.exponentialRampToValueAtTime(.0008,t+2.2);
+  out.connect(master);
+  [[1,1],[2,.45],[3,.2],[4,.1]].forEach(([m,g])=>{
+    const o=actx.createOscillator(),gg=actx.createGain();
+    o.type='sine';o.frequency.value=f*m;gg.gain.value=g/1.75;
+    o.connect(gg).connect(out);o.start(t);o.stop(t+2.3);
+  });
+  voices[k]=out;
+  $('#now').textContent=keys[k].name;
+}
+function noteOff(k){
+  const g=voices[k];if(!g)return;
+  const t=actx.currentTime;
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(Math.max(g.gain.value,.001),t);
+  g.gain.exponentialRampToValueAtTime(.0008,t+.35);
+  voices[k]=null;
+}
+function releaseAll(){down.forEach((d,k)=>d&&noteOff(k));down=[];cov=[]}
+
+const pt=e=>{
+  const r=ov.getBoundingClientRect();
+  return{x:Math.max(0,Math.min(ov.width,(e.clientX-r.left)*ov.width/r.width)),y:Math.max(0,Math.min(ov.height,(e.clientY-r.top)*ov.height/r.height))};
+};
+ov.onpointerdown=e=>{
+  if(state==='idle'||state==='cal')return;
+  ov.setPointerCapture(e.pointerId);const p=pt(e);drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
+};
+ov.onpointermove=e=>{if(drag){const p=pt(e);drag.x1=p.x;drag.y1=p.y}};
+ov.onpointerup=()=>{
+  if(!drag)return;const d=drag;drag=null;
+  const x=Math.min(d.x0,d.x1),y=Math.min(d.y0,d.y1),w=Math.abs(d.x1-d.x0),h=Math.abs(d.y1-d.y0);
+  if(w>40&&h>15){rect={x,y,w,h};base=null;releaseAll();setState('drawn')}
+};
+
+function analyze(){
+  const s=proc.width/ov.width;
+  const rx=Math.floor(rect.x*s),ry=Math.floor(rect.y*s);
+  const rw=Math.max(8,Math.min(proc.width-rx,Math.round(rect.w*s))),rh=Math.max(4,Math.min(proc.height-ry,Math.round(rect.h*s)));
+  pc.drawImage(video,0,0,proc.width,proc.height);
+  const d=pc.getImageData(rx,ry,rw,rh).data,n=rw*rh,lum=new Float32Array(n);
+  for(let i=0;i<n;i++)lum[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
+  if(state==='cal'){
+    if(!acc||acc.length!==n){acc=new Float32Array(n);calN=0}
+    for(let i=0;i<n;i++)acc[i]+=lum[i];
+    if(++calN>=20){base=acc.map(v=>v/20);acc=null;setState('ready')}
+    return;
+  }
+  if(state!=='ready'||!base||base.length!==n)return;
+  const on=.42-.035*sens,off=on*.6,now=performance.now();
+  keys.forEach((z,k)=>{
+    const w=z.x1-z.x0,h=z.y1-z.y0;
+    const x0=Math.floor((z.x0+w*.1)*rw),x1=Math.floor((z.x1-w*.1)*rw),y0=Math.floor((z.y0+h*.1)*rh),y1=Math.floor((z.y1-h*.1)*rh);
+    let c=0,t=0;
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+      const i=y*rw+x;t++;
+      if(Math.abs(lum[i]-base[i])>30)c++;else base[i]+=(lum[i]-base[i])*.02;
+    }
+    cov[k]=t?c/t:0;
+    if(!down[k]&&cov[k]>on&&now-(last[k]||0)>90){down[k]=true;last[k]=now;noteOn(k)}
+    else if(down[k]&&cov[k]<off){down[k]=false;noteOff(k)}
+  });
+}
+
+function draw(){
+  oc.clearRect(0,0,ov.width,ov.height);
+  const r=drag?{x:Math.min(drag.x0,drag.x1),y:Math.min(drag.y0,drag.y1),w:Math.abs(drag.x1-drag.x0),h:Math.abs(drag.y1-drag.y0)}:rect;
+  if(!r)return;
+  const lw=Math.max(2,ov.width/400);
+  oc.font='700 '+Math.round(Math.max(8,Math.min(ov.width/60,r.w/nKeys*.4)))+'px "Bricolage Grotesque",sans-serif';
+  oc.textAlign='center';oc.lineJoin='round';
+  const box=(x,y,w,h)=>{oc.strokeStyle='#0f2338';oc.lineWidth=lw*3;oc.strokeRect(x,y,w,h);oc.strokeStyle='#ffd43b';oc.lineWidth=lw;oc.strokeRect(x,y,w,h)};
+  box(r.x,r.y,r.w,r.h);
+  keys.forEach((z,k)=>{
+    const x=r.x+z.x0*r.w,y=r.y+z.y0*r.h,w=(z.x1-z.x0)*r.w,h=(z.y1-z.y0)*r.h;
+    if(state==='ready'&&!drag){
+      oc.fillStyle=down[k]?'rgba(255,212,59,.8)':'rgba(255,212,59,'+Math.min(1,(cov[k]||0)*2)*.4+')';
+      oc.fillRect(x,y,w,h);
+    }
+    box(x,y,w,h);
+    oc.lineWidth=lw*3;oc.strokeStyle='#0f2338';oc.strokeText(z.name,x+w/2,y+h-lw*3);
+    oc.fillStyle='#fff';oc.fillText(z.name,x+w/2,y+h-lw*3);
+  });
+}
+
+function loop(){
+  requestAnimationFrame(loop);
+  if(!stream||video.readyState<2)return;
+  if(ov.width!==video.videoWidth){
+    ov.width=video.videoWidth;ov.height=video.videoHeight;
+    proc.width=960;proc.height=Math.round(960*ov.height/ov.width);
+  }
+  if(rect)analyze();
+  draw();
+}
+
+function initAudio(){
+  if(!actx){
+    actx=new(window.AudioContext||window.webkitAudioContext)();
+    const comp=actx.createDynamicsCompressor();master=actx.createGain();master.gain.value=.7;
+    master.connect(comp);comp.connect(actx.destination);
+  }
+  if(actx.state!=='running')actx.resume();
+}
+async function cam(){
+  initAudio();
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    $('#hint').textContent='Browser ini tidak mengizinkan kamera. Buka lewat alamat HTTPS.';return;
+  }
+  try{
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1920}},audio:false});
+  }catch(e){
+    stream=null;
+    $('#hint').textContent=e.name==='NotAllowedError'?'Izin kamera ditolak. Izinkan kamera di pengaturan browser, lalu coba lagi.':'Kamera tidak bisa dibuka: '+e.message;
+    return;
+  }
+  video.srcObject=stream;await video.play();
+  rect=null;base=null;releaseAll();setState('live');
+  $('#bCam').disabled=true;
+}
+
+$('#bCam').onclick=cam;
+$('#bTest').onclick=()=>{initAudio();if(keys.length)noteOn(0)};
+$('#bSw').onclick=()=>{facing=facing==='user'?'environment':'user';cam()};
+$('#bCal').onclick=()=>{acc=null;calN=0;releaseAll();setState('cal')};
+$('#bClr').onclick=()=>{rect=null;base=null;releaseAll();setState('live')};
+$('#pre').onchange=e=>{const v=+e.target.value;nKeys=v;baseMidi=v===36?36:60;$('#nK').value=v;$('#nv').textContent=v;build()};
+$('#nK').oninput=e=>{nKeys=+e.target.value;$('#nv').textContent=nKeys;build()};
+$('#sens').oninput=e=>{sens=+e.target.value;$('#sv').textContent=sens};
+$('#flip').onchange=e=>{flip=e.target.checked;build()};
+$('#blk').onchange=e=>{black=e.target.checked;build()};
+build();setState('idle');loop();
+</script>
+</body>
+</html>
