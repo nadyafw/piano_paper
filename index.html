@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-:root{--ground:#e8edf1;--ink:#0f2338;--paper:#fbfcfd;--mark:#ffd43b;--line:#c3ced8;--muted:#51647a}
+:root{--ground:#e8edf1;--ink:#0f2338;--paper:#fbfcfd;--mark:#ffd43b;--line:#c3ced8;--muted:#51647a;--ok:#15803d}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
 main{max-width:920px;margin:0 auto;padding:20px 16px 40px}
@@ -18,14 +18,17 @@ h1{font-size:clamp(28px,6vw,44px);line-height:1.05;margin:0 0 4px;font-weight:80
 video{display:none;width:100%;height:auto}
 .live video{display:block}.live .ph{display:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-.hint{margin:14px 0 4px;font-weight:600;min-height:1.5em}
+.meta{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:14px 0 4px}
+.hint{margin:0;font-weight:600;min-height:1.5em;flex:1 1 260px}
+.badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--muted)}
+.badge.ok{border-color:var(--ok);color:var(--ok);background:#ecfdf5}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
 button{font:inherit;font-weight:600;padding:10px 16px;border-radius:10px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer}
 button.pri{background:var(--ink);color:var(--paper)}
 button:disabled{opacity:.4;cursor:not-allowed}
-button:focus-visible,input:focus-visible{outline:3px solid #1f5eff;outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #1f5eff;outline-offset:2px}
 #now{font-size:28px;min-width:3ch}
-.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 20px;margin-top:8px}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 20px;margin-top:8px}
 label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted)}
 label.row{flex-direction:row;align-items:center;gap:8px}
 input[type=range]{width:100%;accent-color:var(--ink)}
@@ -42,7 +45,10 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
   <video id="video" playsinline muted></video>
   <canvas id="ov"></canvas>
 </div>
-<p class="hint" id="hint" aria-live="polite"></p>
+<div class="meta">
+  <p class="hint" id="hint" aria-live="polite"></p>
+  <span class="badge" id="aiStatus">AI Jari: memuat…</span>
+</div>
 <div class="bar">
   <button class="pri" id="bCam">Nyalakan kamera</button>
   <button id="bSw" disabled>Ganti kamera</button>
@@ -52,49 +58,111 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
   <strong id="now"></strong>
 </div>
 <div class="set">
-  <label>Template<select id="pre"><option value="12">12 tuts (1 lembar, mulai C4)</option><option value="36">61 tuts (3 lembar, C2–C7)</option></select></label>
+  <label>Mode deteksi
+    <select id="mode">
+      <option value="ai">AI Deteksi Jari (MediaPipe)</option>
+      <option value="color">Warna RGB (Kalibrasi)</option>
+    </select>
+  </label>
+  <label>Template
+    <select id="pre">
+      <option value="12">12 tuts (1 lembar, mulai C4)</option>
+      <option value="36">61 tuts (3 lembar, C2–C7)</option>
+    </select>
+  </label>
   <label>Jumlah tuts: <b id="nv">12</b><input id="nK" type="range" min="5" max="36" value="12"></label>
-  <label>Sensitivitas: <b id="sv">5</b><input id="sens" type="range" min="1" max="10" value="5"></label>
+  <label>Sensitivitas: <b id="sv">6</b><input id="sens" type="range" min="1" max="10" value="6"></label>
   <label class="row"><input id="blk" type="checkbox" checked> Tuts hitam</label>
   <label class="row"><input id="flip" type="checkbox"> Balik urutan nada kiri–kanan</label>
 </div>
 <ul class="tips">
-  <li>Letakkan kamera di tempat stabil dengan cahaya merata. Jangan geser setelah kalibrasi.</li>
-  <li>Template 61 tuts: sambung 3 lembar PDF, lalu pasang iPhone sekitar 70–80 cm di atas meja.</li>
-  <li>Tarik kotak tepat mengikuti garis tepi keyboard di template.</li>
-  <li>Tekan tuts putih di bagian bawah (di bawah tuts hitam), tuts hitam di bagian tengahnya.</li>
-  <li>Nada bunyi sendiri: turunkan sensitivitas. Tidak bunyi saat ditekan: naikkan.</li>
+  <li><b>Mode AI Deteksi Jari (default):</b> Setelah menyalakan kamera, cukup tarik kotak mengikuti garis tepi keyboard di kertas — langsung siap dimainkan tanpa kalibrasi!</li>
+  <li>Titik hijau/kuning di ujung jari menandakan tangan terdeteksi. Pastikan seluruh telapak dan jari terlihat jelas oleh kamera.</li>
+  <li><b>Mode Warna RGB:</b> Cocok jika internet lambat/offline. Setelah tarik kotak, jauhkan tangan lalu tekan <b>Kalibrasi</b>.</li>
+  <li>Nada bunyi sendiri: turunkan sensitivitas. Tidak bunyi saat ditekan: naikkan sensitivitas.</li>
 </ul>
 </main>
-<script>
+<script type="module">
 const $=s=>document.querySelector(s);
-const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage');
+const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage'),aiBadge=$('#aiStatus');
 const proc=document.createElement('canvas'),pc=proc.getContext('2d',{willReadFrequently:true});
 const NAMES=['Do','Re','Mi','Fa','Sol','La','Si'],STEPS=[0,2,4,5,7,9,11];
-const HINTS={idle:'Nyalakan kamera, lalu arahkan ke kertas bergambar tuts.',live:'Tarik kotak dari pojok kiri atas ke pojok kanan bawah gambar keyboard.',drawn:'Jauhkan tangan dari kertas, lalu tekan Kalibrasi.',cal:'Jauhkan tangan dari kertas sebentar…',ready:'Siap. Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.'};
-let stream,facing='environment',actx,master,rect=null,drag=null,base=null,acc=null,calN=0,state='idle';
-let nKeys=12,baseMidi=60,black=true,sens=5,flip=false,down=[],last=[],cov=[],voices=[];
+const TIPS=[4,8,12,16,20];
+const HAS_B=[1,1,0,1,1,1,0],BW=.6,BH=.6;
+
+let stream,facing='environment',actx,master,rect=null,drag=null,state='idle';
+let mode='ai',handLandmarker=null,aiReady=false,aiFailed=false;
+let hands=[],lastVideoTime=-1,lastTs=0;
+let baseR=null,baseG=null,baseB=null,accR=null,accG=null,accB=null,calN=0;
+let nKeys=12,baseMidi=60,black=true,sens=6,flip=false;
+let keys=[],down=[],hold=[],last=[],cov=[],voices=[];
+
+function getHint(s){
+  if(s==='idle')return 'Nyalakan kamera, lalu arahkan ke kertas bergambar tuts.';
+  if(s==='live')return 'Tarik kotak dari pojok kiri atas ke pojok kanan bawah gambar keyboard.';
+  if(s==='drawn')return mode==='ai'
+    ?'Siap! Sentuh tuts dengan ujung jari (pastikan jari terlihat kamera).'
+    :'Jauhkan tangan dari kertas, lalu tekan Kalibrasi.';
+  if(s==='cal')return 'Jauhkan tangan dari kertas sebentar…';
+  return mode==='ai'
+    ?'Siap! Sentuh tuts dengan ujung jari — titik ujung jari akan menyala saat terdeteksi.'
+    :'Siap! Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.';
+}
 
 function setState(s){
-  state=s;$('#hint').textContent=HINTS[s];
+  state=s;
+  $('#hint').textContent=getHint(s);
   $('#bSw').disabled=s==='idle';
-  $('#bCal').disabled=!(s==='drawn'||s==='ready');
+  $('#bCal').disabled=mode==='ai'||!(s==='drawn'||s==='ready');
   $('#bClr').disabled=!rect;
   stage.classList.toggle('live',s!=='idle');
 }
-const HAS_B=[1,1,0,1,1,1,0],BW=.6,BH=.6;
-let keys=[];
+
 function build(){
   releaseAll();keys=[];
   const n=nKeys,wm=p=>baseMidi+12*Math.floor(p/7)+STEPS[p%7];
-  for(let c=0;c<n;c++){const p=flip?n-1-c:c;keys.push({x0:c/n,x1:(c+1)/n,y0:black?BH+.08:.45,y1:.98,midi:wm(p),name:NAMES[p%7]+(p%7?'':baseMidi/12-1+Math.floor(p/7))})}
-  if(black)for(let c=0;c<n-1;c++){const p=flip?n-2-c:c;if(!HAS_B[p%7])continue;keys.push({x0:(c+1-BW/2)/n,x1:(c+1+BW/2)/n,y0:.02,y1:BH-.02,midi:wm(p)+1,name:NAMES[p%7]+'#'})}
+  for(let c=0;c<n;c++){
+    const p=flip?n-1-c:c;
+    keys.push({
+      isBlack:false,
+      x0:c/n,x1:(c+1)/n,
+      y0:0,y1:1,
+      sy0:black?BH+.06:.35,sy1:.98,
+      midi:wm(p),
+      name:NAMES[p%7]+(p%7?'':baseMidi/12-1+Math.floor(p/7))
+    });
+  }
+  if(black)for(let c=0;c<n-1;c++){
+    const p=flip?n-2-c:c;
+    if(!HAS_B[p%7])continue;
+    keys.push({
+      isBlack:true,
+      x0:(c+1-BW/2)/n,x1:(c+1+BW/2)/n,
+      y0:0,y1:BH,
+      sy0:.04,sy1:BH-.04,
+      midi:wm(p)+1,
+      name:NAMES[p%7]+'#'
+    });
+  }
 }
+
+function initAudio(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  if(!actx){
+    actx=new(window.AudioContext||window.webkitAudioContext)();
+    const comp=actx.createDynamicsCompressor();
+    master=actx.createGain();master.gain.value=.75;
+    master.connect(comp);comp.connect(actx.destination);
+  }
+  if(actx.state!=='running')actx.resume();
+}
+
 function noteOn(k){
+  initAudio();
   const f=440*Math.pow(2,(keys[k].midi-69)/12),t=actx.currentTime;
   const out=actx.createGain();
   out.gain.setValueAtTime(0,t);
-  out.gain.linearRampToValueAtTime(.6,t+.008);
+  out.gain.linearRampToValueAtTime(.65,t+.008);
   out.gain.exponentialRampToValueAtTime(.0008,t+2.2);
   out.connect(master);
   [[1,1],[2,.45],[3,.2],[4,.1]].forEach(([m,g])=>{
@@ -105,6 +173,7 @@ function noteOn(k){
   voices[k]=out;
   $('#now').textContent=keys[k].name;
 }
+
 function noteOff(k){
   const g=voices[k];if(!g)return;
   const t=actx.currentTime;
@@ -113,45 +182,144 @@ function noteOff(k){
   g.gain.exponentialRampToValueAtTime(.0008,t+.35);
   voices[k]=null;
 }
-function releaseAll(){down.forEach((d,k)=>d&&noteOff(k));down=[];cov=[]}
+
+function releaseAll(){down.forEach((d,k)=>d&&noteOff(k));down=[];hold=[];cov=[]}
+
+async function loadAI(){
+  aiBadge.textContent='AI Jari: memuat…';
+  aiBadge.classList.remove('ok');
+  try{
+    const mod=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    const vision=await mod.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const opts={
+      baseOptions:{
+        modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        delegate:'GPU'
+      },
+      runningMode:'VIDEO',
+      numHands:2,
+      minHandDetectionConfidence:.35,
+      minHandPresenceConfidence:.35,
+      minTrackingConfidence:.35
+    };
+    try{
+      handLandmarker=await mod.HandLandmarker.createFromOptions(vision,opts);
+    }catch(_){
+      opts.baseOptions.delegate='CPU';
+      handLandmarker=await mod.HandLandmarker.createFromOptions(vision,opts);
+    }
+    aiReady=true;
+    aiBadge.textContent='AI Jari: aktif';
+    aiBadge.classList.add('ok');
+    if(mode==='ai'&&rect&&state==='drawn')setState('ready');
+  }catch(e){
+    aiFailed=true;
+    aiBadge.textContent='AI gagal, pakai Mode Warna';
+    mode='color';
+    $('#mode').value='color';
+    if(rect&&state==='ready')setState('drawn');
+    else setState(state);
+  }
+}
 
 const pt=e=>{
   const r=ov.getBoundingClientRect();
-  return{x:Math.max(0,Math.min(ov.width,(e.clientX-r.left)*ov.width/r.width)),y:Math.max(0,Math.min(ov.height,(e.clientY-r.top)*ov.height/r.height))};
+  return{
+    x:Math.max(0,Math.min(ov.width,(e.clientX-r.left)*ov.width/r.width)),
+    y:Math.max(0,Math.min(ov.height,(e.clientY-r.top)*ov.height/r.height))
+  };
 };
+
 ov.onpointerdown=e=>{
+  initAudio();
   if(state==='idle'||state==='cal')return;
-  ov.setPointerCapture(e.pointerId);const p=pt(e);drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
+  ov.setPointerCapture(e.pointerId);
+  const p=pt(e);drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
 };
 ov.onpointermove=e=>{if(drag){const p=pt(e);drag.x1=p.x;drag.y1=p.y}};
 ov.onpointerup=()=>{
   if(!drag)return;const d=drag;drag=null;
   const x=Math.min(d.x0,d.x1),y=Math.min(d.y0,d.y1),w=Math.abs(d.x1-d.x0),h=Math.abs(d.y1-d.y0);
-  if(w>40&&h>15){rect={x,y,w,h};base=null;releaseAll();setState('drawn')}
+  if(w>40&&h>15){
+    rect={x,y,w,h};
+    baseR=baseG=baseB=null;
+    releaseAll();
+    setState(mode==='ai'?'ready':'drawn');
+  }
 };
 
-function analyze(){
+function analyzeAI(){
+  if(!aiReady||!handLandmarker)return;
+  if(video.currentTime!==lastVideoTime){
+    lastVideoTime=video.currentTime;
+    const ts=Math.max(lastTs+1,performance.now());
+    lastTs=ts;
+    try{
+      const res=handLandmarker.detectForVideo(video,ts);
+      hands=res&&res.landmarks?res.landmarks:[];
+    }catch(_){hands=[]}
+  }
+  if(!rect||state!=='ready')return;
+  const touched=new Uint8Array(keys.length);
+  const pad=(sens-5)*.004;
+  for(const lm of hands){
+    for(const ti of TIPS){
+      const px=lm[ti].x*ov.width,py=lm[ti].y*ov.height;
+      const nx=(px-rect.x)/rect.w,ny=(py-rect.y)/rect.h;
+      if(nx<-.02||nx>1.02||ny<-.02||ny>1.02)continue;
+      let hit=-1;
+      for(let k=keys.length-1;k>=0;k--){
+        const z=keys[k];
+        if(nx>=z.x0-pad&&nx<=z.x1+pad&&ny>=z.y0-pad&&ny<=z.y1+pad){hit=k;break}
+      }
+      if(hit>=0)touched[hit]=1;
+    }
+  }
+  const needFrames=sens>=7?1:sens>=4?2:3;
+  const now=performance.now();
+  keys.forEach((_,k)=>{
+    if(touched[k]){
+      hold[k]=(hold[k]||0)+1;
+      cov[k]=1;
+      if(!down[k]&&hold[k]>=needFrames&&now-(last[k]||0)>90){
+        down[k]=true;last[k]=now;noteOn(k);
+      }
+    }else{
+      hold[k]=0;cov[k]=0;
+      if(down[k]){down[k]=false;noteOff(k)}
+    }
+  });
+}
+
+function analyzeColor(){
   const s=proc.width/ov.width;
   const rx=Math.floor(rect.x*s),ry=Math.floor(rect.y*s);
-  const rw=Math.max(8,Math.min(proc.width-rx,Math.round(rect.w*s))),rh=Math.max(4,Math.min(proc.height-ry,Math.round(rect.h*s)));
+  const rw=Math.max(8,Math.min(proc.width-rx,Math.round(rect.w*s)));
+  const rh=Math.max(4,Math.min(proc.height-ry,Math.round(rect.h*s)));
   pc.drawImage(video,0,0,proc.width,proc.height);
-  const d=pc.getImageData(rx,ry,rw,rh).data,n=rw*rh,lum=new Float32Array(n);
-  for(let i=0;i<n;i++)lum[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
+  const d=pc.getImageData(rx,ry,rw,rh).data,n=rw*rh;
   if(state==='cal'){
-    if(!acc||acc.length!==n){acc=new Float32Array(n);calN=0}
-    for(let i=0;i<n;i++)acc[i]+=lum[i];
-    if(++calN>=20){base=acc.map(v=>v/20);acc=null;setState('ready')}
+    if(!accR||accR.length!==n){accR=new Float32Array(n);accG=new Float32Array(n);accB=new Float32Array(n);calN=0}
+    for(let i=0;i<n;i++){accR[i]+=d[i*4];accG[i]+=d[i*4+1];accB[i]+=d[i*4+2]}
+    if(++calN>=18){
+      baseR=accR.map(v=>v/18);baseG=accG.map(v=>v/18);baseB=accB.map(v=>v/18);
+      accR=accG=accB=null;
+      setState('ready');
+    }
     return;
   }
-  if(state!=='ready'||!base||base.length!==n)return;
-  const on=.30-.025*sens,off=on*.6,now=performance.now();
+  if(state!=='ready'||!baseR||baseR.length!==n)return;
+  const diffTh=85-sens*5; // RGB Manhattan diff: sens 6 -> 55 (~18 per channel)
+  const on=.20-.015*sens,off=on*.55,now=performance.now();
   keys.forEach((z,k)=>{
-    const w=z.x1-z.x0,h=z.y1-z.y0;
-    const x0=Math.floor((z.x0+w*.1)*rw),x1=Math.floor((z.x1-w*.1)*rw),y0=Math.floor((z.y0+h*.1)*rh),y1=Math.floor((z.y1-h*.1)*rh);
+    const w=z.x1-z.x0,h=z.sy1-z.sy0;
+    const x0=Math.floor((z.x0+w*.12)*rw),x1=Math.floor((z.x1-w*.12)*rw);
+    const y0=Math.floor((z.sy0+h*.08)*rh),y1=Math.floor((z.sy1-h*.08)*rh);
     let c=0,t=0;
     for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
       const i=y*rw+x;t++;
-      if(Math.abs(lum[i]-base[i])>30)c++;else base[i]+=(lum[i]-base[i])*.02;
+      const diff=Math.abs(d[i*4]-baseR[i])+Math.abs(d[i*4+1]-baseG[i])+Math.abs(d[i*4+2]-baseB[i]);
+      if(diff>diffTh)c++;
     }
     cov[k]=t?c/t:0;
     if(!down[k]&&cov[k]>on&&now-(last[k]||0)>90){down[k]=true;last[k]=now;noteOn(k)}
@@ -162,44 +330,60 @@ function analyze(){
 function draw(){
   oc.clearRect(0,0,ov.width,ov.height);
   const r=drag?{x:Math.min(drag.x0,drag.x1),y:Math.min(drag.y0,drag.y1),w:Math.abs(drag.x1-drag.x0),h:Math.abs(drag.y1-drag.y0)}:rect;
-  if(!r)return;
   const lw=Math.max(2,ov.width/400);
-  oc.font='700 '+Math.round(Math.max(8,Math.min(ov.width/60,r.w/nKeys*.4)))+'px "Bricolage Grotesque",sans-serif';
-  oc.textAlign='center';oc.lineJoin='round';
-  const box=(x,y,w,h)=>{oc.strokeStyle='#0f2338';oc.lineWidth=lw*3;oc.strokeRect(x,y,w,h);oc.strokeStyle='#ffd43b';oc.lineWidth=lw;oc.strokeRect(x,y,w,h)};
-  box(r.x,r.y,r.w,r.h);
-  keys.forEach((z,k)=>{
-    const x=r.x+z.x0*r.w,y=r.y+z.y0*r.h,w=(z.x1-z.x0)*r.w,h=(z.y1-z.y0)*r.h;
-    if(state==='ready'&&!drag){
-      oc.fillStyle=down[k]?'rgba(255,212,59,.8)':'rgba(255,212,59,'+Math.min(1,(cov[k]||0)/(.30-.025*sens))*.5+')';
-      oc.fillRect(x,y,w,h);
+  if(r){
+    oc.font='700 '+Math.round(Math.max(9,Math.min(ov.width/55,r.w/nKeys*.42)))+'px "Bricolage Grotesque",sans-serif';
+    oc.textAlign='center';oc.lineJoin='round';
+    const box=(x,y,w,h,col='#ffd43b')=>{
+      oc.strokeStyle='#0f2338';oc.lineWidth=lw*2.6;oc.strokeRect(x,y,w,h);
+      oc.strokeStyle=col;oc.lineWidth=lw;oc.strokeRect(x,y,w,h);
+    };
+    box(r.x,r.y,r.w,r.h);
+    const on=.20-.015*sens;
+    keys.forEach((z,k)=>{
+      const yTop=mode==='color'&&!z.isBlack?z.sy0:z.y0;
+      const yBot=mode==='color'&&!z.isBlack?z.sy1:z.y1;
+      const x=r.x+z.x0*r.w,y=r.y+yTop*r.h,w=(z.x1-z.x0)*r.w,h=(yBot-yTop)*r.h;
+      if(state==='ready'&&!drag){
+        const alpha=down[k]?.75:(mode==='color'?Math.min(1,(cov[k]||0)/on)*.45:0);
+        if(alpha>0){
+          oc.fillStyle=z.isBlack?'rgba(255,140,0,'+alpha+')':'rgba(255,212,59,'+alpha+')';
+          oc.fillRect(x,y,w,h);
+        }
+      }
+      box(x,y,w,h,z.isBlack?'#ff9f1c':'#ffd43b');
+      oc.lineWidth=lw*2.8;oc.strokeStyle='#0f2338';oc.strokeText(z.name,x+w/2,y+h-lw*3);
+      oc.fillStyle='#fff';oc.fillText(z.name,x+w/2,y+h-lw*3);
+    });
+  }
+  if(mode==='ai'&&hands.length){
+    const rad=Math.max(5,ov.width/90);
+    for(const lm of hands){
+      for(const ti of TIPS){
+        const px=lm[ti].x*ov.width,py=lm[ti].y*ov.height;
+        const inBox=r&&px>=r.x&&px<=r.x+r.w&&py>=r.y&&py<=r.y+r.h;
+        oc.beginPath();oc.arc(px,py,rad,0,Math.PI*2);
+        oc.fillStyle=inBox?'#ffd43b':'#22c55e';
+        oc.fill();
+        oc.lineWidth=lw*1.4;oc.strokeStyle='#0f2338';oc.stroke();
+      }
     }
-    box(x,y,w,h);
-    oc.lineWidth=lw*3;oc.strokeStyle='#0f2338';oc.strokeText(z.name,x+w/2,y+h-lw*3);
-    oc.fillStyle='#fff';oc.fillText(z.name,x+w/2,y+h-lw*3);
-  });
+  }
 }
 
 function loop(){
   requestAnimationFrame(loop);
   if(!stream||video.readyState<2)return;
-  if(ov.width!==video.videoWidth){
+  if(ov.width!==video.videoWidth||ov.height!==video.videoHeight){
     ov.width=video.videoWidth;ov.height=video.videoHeight;
-    proc.width=960;proc.height=Math.round(960*ov.height/ov.width);
+    proc.width=640;proc.height=Math.round(640*ov.height/ov.width);
+    if(baseR){baseR=baseG=baseB=null;if(mode==='color'&&rect)setState('drawn')}
   }
-  if(rect)analyze();
+  if(mode==='ai')analyzeAI();
+  else if(rect)analyzeColor();
   draw();
 }
 
-function initAudio(){
-  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
-  if(!actx){
-    actx=new(window.AudioContext||window.webkitAudioContext)();
-    const comp=actx.createDynamicsCompressor();master=actx.createGain();master.gain.value=.7;
-    master.connect(comp);comp.connect(actx.destination);
-  }
-  if(actx.state!=='running')actx.resume();
-}
 async function cam(){
   initAudio();
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
@@ -207,28 +391,38 @@ async function cam(){
   }
   try{
     if(stream)stream.getTracks().forEach(t=>t.stop());
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1920}},audio:false});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280}},audio:false});
   }catch(e){
     stream=null;
-    $('#hint').textContent=e.name==='NotAllowedError'?'Izin kamera ditolak. Izinkan kamera di pengaturan browser, lalu coba lagi.':'Kamera tidak bisa dibuka: '+e.message;
+    $('#hint').textContent=e.name==='NotAllowedError'
+      ?'Izin kamera ditolak. Izinkan kamera di pengaturan browser, lalu coba lagi.'
+      :'Kamera tidak bisa dibuka: '+e.message;
     return;
   }
   video.srcObject=stream;await video.play();
-  rect=null;base=null;releaseAll();setState('live');
+  rect=null;baseR=baseG=baseB=null;releaseAll();setState('live');
   $('#bCam').disabled=true;
 }
 
 $('#bCam').onclick=cam;
 $('#bTest').onclick=()=>{initAudio();if(keys.length)noteOn(0)};
 $('#bSw').onclick=()=>{facing=facing==='user'?'environment':'user';cam()};
-$('#bCal').onclick=()=>{acc=null;calN=0;releaseAll();setState('cal')};
-$('#bClr').onclick=()=>{rect=null;base=null;releaseAll();setState('live')};
+$('#bCal').onclick=()=>{initAudio();accR=accG=accB=null;calN=0;releaseAll();setState('cal')};
+$('#bClr').onclick=()=>{rect=null;baseR=baseG=baseB=null;releaseAll();setState('live')};
+$('#mode').onchange=e=>{
+  mode=e.target.value;
+  releaseAll();
+  if(mode==='ai'&&!aiReady&&!aiFailed)loadAI();
+  if(rect)setState(mode==='ai'?'ready':'drawn');
+  else setState(state);
+};
 $('#pre').onchange=e=>{const v=+e.target.value;nKeys=v;baseMidi=v===36?36:60;$('#nK').value=v;$('#nv').textContent=v;build()};
 $('#nK').oninput=e=>{nKeys=+e.target.value;$('#nv').textContent=nKeys;build()};
 $('#sens').oninput=e=>{sens=+e.target.value;$('#sv').textContent=sens};
 $('#flip').onchange=e=>{flip=e.target.checked;build()};
 $('#blk').onchange=e=>{black=e.target.checked;build()};
-build();setState('idle');loop();
+
+build();setState('idle');loadAI();loop();
 </script>
 </body>
 </html>
