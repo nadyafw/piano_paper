@@ -66,7 +66,7 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
   <button id="bSw" disabled>Ganti kamera</button>
   <button id="bTest">Tes suara</button>
   <button id="bCal" disabled>Kalibrasi</button>
-  <button id="bRot">Putar 90° (0°)</button>
+  <button id="bRot" disabled>Putar 90°</button>
   <button id="bClr" disabled>Hapus kotak</button>
   <strong id="now"></strong>
 </div>
@@ -91,14 +91,14 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
     </select>
   </label>
   <label>Jumlah tuts: <b id="nv">12</b><input id="nK" type="range" min="5" max="36" value="12"></label>
-  <label>Sensitivitas: <b id="sv">5</b><input id="sens" type="range" min="1" max="10" value="5"></label>
+  <label>Sensitivitas: <b id="sv">4</b><input id="sens" type="range" min="1" max="10" value="4"></label>
   <label class="row"><input id="blk" type="checkbox" checked> Tuts hitam</label>
   <label class="row"><input id="flip" type="checkbox"> Balik urutan nada kiri–kanan</label>
 </div>
 <ul class="tips">
-  <li><b>Paling akurat (100% anti melayang):</b> Pilih <b>Ketukan meja + AI</b>, lalu tekan tombol <b>Nyalakan Mic</b>. Tangan melayang 100% diam; bunyi hanya keluar saat terdengar ketukan jari di kertas/meja!</li>
-  <li><b>Tanpa mic (Tekuk/ketuk 1 jari):</b> Gerakan seluruh tangan melayang diabaikan. Tekuk/ketuk 1 jari ke bawah saat telapak tangan diam untuk membunyikan tuts.</li>
-  <li>Garis merah pada meteran suara ketukan adalah batas pemicu — geser <b>Sensitivitas</b> agar ketukan jari melewati garis merah.</li>
+  <li><b>Perspektif 4 sudut (seperti scan dokumen):</b> Tarik kotak awal, lalu <b>geser masing-masing 4 titik sudut</b> (bulatan putih-kuning) agar pas menempel di 4 pojok kertas piano walau posisinya miring!</li>
+  <li><b>Ketukan meja + AI (100% anti melayang):</b> Pilih mode ini lalu tekan <b>Nyalakan Mic</b>. Tangan melayang 100% diam; bunyi hanya keluar saat terdengar suara ketukan jari di kertas/meja.</li>
+  <li><b>Tanpa mic (Tekuk/ketuk 1 jari):</b> Gerakan seluruh tangan diabaikan — hanya jari yang menekuk/mengetuk lebih dalam dibanding jari lainnya yang memicu bunyi.</li>
 </ul>
 </main>
 <script type="module">
@@ -107,37 +107,63 @@ const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage');
 const aiBadge=$('#aiStatus'),micBadge=$('#micStatus'),micMeter=$('#micMeter'),mFill=$('#mFill'),mTh=$('#mTh');
 const proc=document.createElement('canvas'),pc=proc.getContext('2d',{willReadFrequently:true});
 const NAMES=['Do','Re','Mi','Fa','Sol','La','Si'],STEPS=[0,2,4,5,7,9,11];
-// Fingertip index & matching knuckle (MCP) index for relative finger-bend detection
 const TIPS=[4,8,12,16,20],MCPS=[2,5,9,13,17];
 const HAS_B=[1,1,0,1,1,1,0],BW=.6,BH=.6;
 
-let stream,facing='environment',actx,master,rect=null,drag=null,state='idle';
+// quad = [TL, TR, BR, BL] in video pixel coords, with projective homography H
+let stream,facing='environment',actx,master,quad=null,H=null,drag=null,dragCorner=-1,state='idle';
 let mode='ai',trig='press',handLandmarker=null,aiReady=false,aiFailed=false;
 let hands=[],lastVideoTime=-1,lastTs=0;
 let baseR=null,baseG=null,baseB=null,accR=null,accG=null,accB=null,calN=0;
-let nKeys=12,baseMidi=60,black=true,sens=5,flip=false,rot=0;
+let nKeys=12,baseMidi=60,black=true,sens=4,flip=false;
 let keys=[],down=[],hold=[],last=[],cov=[],voices=[];
 
-// Per-hand wrist tracking (to ignore whole-hand movement/hovering)
+// Per-hand wrist tracking & per-fingertip state
 const handState=[{wx:0,wy:0,seen:0,steady:0},{wx:0,wy:0,seen:0,steady:0}];
-// Per-fingertip state (2 hands x 5 fingertips = 10 slots)
 const tipState=Array.from({length:10},()=>({relY:0,relExt:0,seen:0,pressed:false,key:-1,lastPress:0,dip:0}));
 
 // Microphone tap detector state
 let micStream=null,micAnalyser=null,micData=null,micNoise=.008,lastTap=0,lastNoteTime=0;
 
+// Closed-form projective homography between unit square [0,1]^2 and quad [p0,p1,p2,p3]
+function computeH(q){
+  if(!q)return null;
+  const [{x:x0,y:y0},{x:x1,y:y1},{x:x2,y:y2},{x:x3,y:y3}]=q;
+  const dx1=x1-x2,dx2=x3-x2,dx3=x0-x1+x2-x3;
+  const dy1=y1-y2,dy2=y3-y2,dy3=y0-y1+y2-y3;
+  const det=dx1*dy2-dx2*dy1;
+  if(Math.abs(det)<1e-6)return null;
+  const g=(dx3*dy2-dx2*dy3)/det,h=(dx1*dy3-dx3*dy1)/det;
+  const a=x1-x0+g*x1,b=x3-x0+h*x3,c=x0;
+  const d=y1-y0+g*y1,e=y3-y0+h*y3,f=y0;
+  // Adjugate for inverse mapping screen (px,py) -> (u,v)
+  const A=e-f*h,B=c*h-b,C=b*f-c*e;
+  const D=f*g-d,E=a-c*g,F=c*d-a*f;
+  const G=d*h-e*g,H_=b*g-a*h,I=a*e-b*d;
+  return{a,b,c,d,e,f,g,h,A,B,C,D,E,F,G,H_,I};
+}
+function uvToPx(u,v,h=H){
+  const w=h.g*u+h.h*v+1;
+  return{x:(h.a*u+h.b*v+h.c)/w,y:(h.d*u+h.e*v+h.f)/w};
+}
+function pxToUv(x,y,h=H){
+  const w=h.G*x+h.H_*y+h.I;
+  if(Math.abs(w)<1e-9)return{u:-1,v:-1};
+  return{u:(h.A*x+h.B*y+h.C)/w,v:(h.D*x+h.E*y+h.F)/w};
+}
+
 function getHint(s){
   if(s==='idle')return 'Nyalakan kamera, lalu arahkan ke kertas bergambar tuts.';
-  if(s==='live')return 'Tarik kotak dari pojok kiri atas ke pojok kanan bawah gambar keyboard.';
+  if(s==='live')return 'Tarik kotak di gambar keyboard, lalu geser 4 titik sudutnya agar pas mengikuti kertas.';
   if(s==='drawn')return mode==='ai'
-    ?'Siap! Tekan tuts dengan ujung jari.'
-    :'Jauhkan tangan dari kertas, lalu tekan Kalibrasi.';
+    ?'Geser 4 sudut kuning bila perlu, lalu tekan tuts dengan jari.'
+    :'Geser 4 sudut bila perlu, jauhkan tangan, lalu tekan Kalibrasi.';
   if(s==='cal')return 'Jauhkan tangan dari kertas sebentar…';
   if(mode==='ai'){
     if(trig==='mic')return micAnalyser
-      ?'Siap! Arahkan 1 jari ke tuts lalu ketuk kertas/meja (melayang = diam).'
-      :'Tekan tombol “Nyalakan Mic” untuk mengaktifkan deteksi ketukan meja.';
-    if(trig==='press')return 'Siap! Diamkan telapak tangan, lalu tekuk/ketuk 1 jari ke bawah di tuts.';
+      ?'Siap! Melayang = 100% diam. Arahkan jari ke tuts lalu ketuk kertas/meja.'
+      :'Tekan “Nyalakan Mic” untuk mengaktifkan deteksi ketukan meja.';
+    if(trig==='press')return 'Siap! Geser 4 sudut bila miring. Diamkan telapak, ketuk 1 jari ke bawah.';
     return 'Siap! Arahkan ujung jari ke kotak tuts untuk bunyi.';
   }
   return 'Siap! Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.';
@@ -148,7 +174,8 @@ function setState(s){
   $('#hint').textContent=getHint(s);
   $('#bSw').disabled=s==='idle';
   $('#bCal').disabled=mode==='ai'||!(s==='drawn'||s==='ready');
-  $('#bClr').disabled=!rect;
+  $('#bRot').disabled=!quad;
+  $('#bClr').disabled=!quad;
   $('#trigWrap').style.display=mode==='ai'?'':'none';
   const showMic=mode==='ai'&&trig==='mic';
   micBadge.style.display=showMic?'':'none';
@@ -186,8 +213,9 @@ function build(){
   }
 }
 
-function initAudio(){
-  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+function initAudio(needMic=false){
+  // On iOS Safari 17+, 'playback' blocks microphone input! Use 'play-and-record' when mic is needed.
+  try{if(navigator.audioSession)navigator.audioSession.type=(needMic||micAnalyser)?'play-and-record':'playback'}catch(e){}
   if(!actx){
     actx=new(window.AudioContext||window.webkitAudioContext)();
     const comp=actx.createDynamicsCompressor();
@@ -198,7 +226,7 @@ function initAudio(){
 }
 
 function noteOn(k){
-  initAudio();
+  initAudio(!!micAnalyser);
   lastNoteTime=performance.now();
   const f=440*Math.pow(2,(keys[k].midi-69)/12),t=actx.currentTime;
   const out=actx.createGain();
@@ -231,7 +259,7 @@ function releaseAll(){
 }
 
 async function startMic(){
-  initAudio();
+  initAudio(true);
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     micBadge.textContent='Mic tidak didukung';
     micBadge.className='badge warn';
@@ -240,10 +268,22 @@ async function startMic(){
   micBadge.textContent='Mic: meminta izin…';
   micBadge.className='badge';
   try{
-    micStream=await navigator.mediaDevices.getUserMedia({
-      audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false},
-      video:false
-    });
+    // Simple {audio:true} is most compatible across iOS Safari & Android Chrome
+    try{
+      micStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+    }catch(_){
+      // Fallback: request combined video+audio stream if OS blocks a second getUserMedia stream
+      if(stream){
+        stream.getTracks().forEach(t=>t.stop());
+        const combined=await navigator.mediaDevices.getUserMedia({
+          video:{facingMode:{ideal:facing},width:{ideal:1280}},
+          audio:true
+        });
+        stream=combined;
+        video.srcObject=stream;await video.play();
+        micStream=new MediaStream(combined.getAudioTracks());
+      }else throw _;
+    }
     const src=actx.createMediaStreamSource(micStream);
     const hp=actx.createBiquadFilter();
     hp.type='highpass';hp.frequency.value=1600;
@@ -257,11 +297,11 @@ async function startMic(){
     setState(state);
     return true;
   }catch(e){
-    micBadge.textContent='Mic gagal';
+    micBadge.textContent='Mic gagal ('+(e.name||'err')+')';
     micBadge.className='badge warn';
     $('#hint').textContent=e.name==='NotAllowedError'
-      ?'Izin mikrofon ditolak. Izinkan mikrofon di browser lalu tekan “Nyalakan Mic”.'
-      :'Mikrofon gagal dibuka: '+e.message;
+      ?'Izin mikrofon ditolak. Cek Pengaturan Browser/Safari → Mikrofon → Izinkan, lalu coba lagi.'
+      :'Mikrofon gagal: '+(e.name||'')+' '+(e.message||'');
     return false;
   }
 }
@@ -271,6 +311,7 @@ function stopMic(){
   micAnalyser=null;micData=null;
   micBadge.textContent='Mic: mati';
   micBadge.className='badge';
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
   setState(state);
 }
 
@@ -279,19 +320,14 @@ function detectMicTap(now){
   micAnalyser.getFloatTimeDomainData(micData);
   let peak=0;
   for(let i=0;i<micData.length;i++){const a=Math.abs(micData[i]);if(a>peak)peak=a}
-  const mult=4.5-sens*.25; // sens 5 -> 3.25x noise floor
-  const floor=.055-sens*.004; // sens 5 -> 0.035
+  const mult=4.5-sens*.25;
+  const floor=.055-sens*.004;
   const th=Math.max(floor,micNoise*mult);
-  // Update live visual meter
   mFill.style.width=Math.min(100,peak*400)+'%';
   mTh.style.left=Math.min(98,th*400)+'%';
-  // Ignore speaker burst right after a note starts
   if(now-lastNoteTime<110)return false;
   const isTap=peak>th&&now-lastTap>130;
-  if(isTap){
-    lastTap=now;
-    return true;
-  }
+  if(isTap){lastTap=now;return true}
   micNoise=micNoise*.95+peak*.05;
   return false;
 }
@@ -322,14 +358,14 @@ async function loadAI(){
     aiReady=true;
     aiBadge.textContent='AI Jari: aktif';
     aiBadge.className='badge ok';
-    if(mode==='ai'&&rect&&state==='drawn')setState('ready');
+    if(mode==='ai'&&quad&&state==='drawn')setState('ready');
   }catch(e){
     aiFailed=true;
     aiBadge.textContent='AI gagal, pakai Mode Warna';
     aiBadge.className='badge warn';
     mode='color';
     $('#mode').value='color';
-    if(rect&&state==='ready')setState('drawn');
+    if(quad&&state==='ready')setState('drawn');
     else setState(state);
   }
 }
@@ -343,40 +379,58 @@ const pt=e=>{
 };
 
 ov.onpointerdown=e=>{
-  initAudio();
+  initAudio(!!micAnalyser);
   if(state==='idle'||state==='cal')return;
   ov.setPointerCapture(e.pointerId);
-  const p=pt(e);drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
+  const p=pt(e);
+  // Check if user grabbed one of the 4 corner handles (generous touch radius)
+  if(quad){
+    const hitR=Math.max(32,ov.width/18);
+    let best=-1,bestD=hitR;
+    for(let i=0;i<4;i++){
+      const d=Math.hypot(p.x-quad[i].x,p.y-quad[i].y);
+      if(d<bestD){bestD=d;best=i}
+    }
+    if(best>=0){dragCorner=best;return}
+  }
+  // Otherwise draw a new initial rectangle (only if no quad yet, so touching inside won't accidentally wipe it)
+  if(!quad)drag={x0:p.x,y0:p.y,x1:p.x,y1:p.y};
 };
-ov.onpointermove=e=>{if(drag){const p=pt(e);drag.x1=p.x;drag.y1=p.y}};
+
+ov.onpointermove=e=>{
+  const p=pt(e);
+  if(dragCorner>=0&&quad){
+    quad[dragCorner]={x:p.x,y:p.y};
+    H=computeH(quad);
+    baseR=baseG=baseB=null;
+    if(mode==='color'&&state==='ready')setState('drawn');
+    return;
+  }
+  if(drag){drag.x1=p.x;drag.y1=p.y}
+};
+
 ov.onpointerup=()=>{
-  if(!drag)return;const d=drag;drag=null;
-  const x=Math.min(d.x0,d.x1),y=Math.min(d.y0,d.y1),w=Math.abs(d.x1-d.x0),h=Math.abs(d.y1-d.y0);
+  if(dragCorner>=0){dragCorner=-1;releaseAll();return}
+  if(!drag)return;
+  const d=drag;drag=null;
+  const x0=Math.min(d.x0,d.x1),y0=Math.min(d.y0,d.y1),x1=Math.max(d.x0,d.x1),y1=Math.max(d.y0,d.y1);
+  const w=x1-x0,h=y1-y0;
   if(w>15&&h>15&&(w>40||h>40)){
-    rect={x,y,w,h};
+    quad=[{x:x0,y:y0},{x:x1,y:y0},{x:x1,y:y1},{x:x0,y:y1}];
+    H=computeH(quad);
     baseR=baseG=baseB=null;
     releaseAll();
     setState(mode==='ai'?'ready':'drawn');
   }
 };
 
-function mapBox(x0,y0,x1,y1){
-  if(rot===90)return{ux0:1-y1,uy0:x0,ux1:1-y0,uy1:x1};
-  if(rot===180)return{ux0:1-x1,uy0:1-y1,ux1:1-x0,uy1:1-y0};
-  if(rot===270)return{ux0:y0,uy0:1-x1,ux1:y1,uy1:1-x0};
-  return{ux0:x0,uy0:y0,ux1:x1,uy1:y1};
-}
-
 function keyAt(px,py){
-  const ux=(px-rect.x)/rect.w,uy=(py-rect.y)/rect.h;
-  if(ux<0||ux>1||uy<0||uy>1)return -1;
-  let nx=ux,ny=uy;
-  if(rot===90){nx=uy;ny=1-ux}
-  else if(rot===180){nx=1-ux;ny=1-uy}
-  else if(rot===270){nx=1-uy;ny=ux}
+  if(!H)return -1;
+  const {u,v}=pxToUv(px,py);
+  if(u<0||u>1||v<0||v>1)return -1;
   for(let k=keys.length-1;k>=0;k--){
     const z=keys[k];
-    if(nx>=z.x0&&nx<=z.x1&&ny>=z.y0&&ny<=z.y1)return k;
+    if(u>=z.x0&&u<=z.x1&&v>=z.y0&&v<=z.y1)return k;
   }
   return -1;
 }
@@ -395,7 +449,7 @@ function analyzeAI(){
       newFrame=true;
     }catch(_){hands=[]}
   }
-  if(!rect||state!=='ready')return;
+  if(!quad||!H||state!=='ready')return;
 
   if(trig==='hover'){
     const touched=new Uint8Array(keys.length);
@@ -418,10 +472,10 @@ function analyzeAI(){
     return;
   }
 
-  // Update per-hand steadiness and per-fingertip relative bend/dip (NO noisy z!)
+  // Update per-hand steadiness and per-fingertip relative bend/dip (subtracting median across fingers!)
   if(newFrame){
-    // Relative finger bend threshold: sens 1 -> 0.17 (strict), sens 5 -> 0.11, sens 10 -> 0.045
-    const dipTh=.185-.014*sens;
+    // sens 1 -> 0.23 (very strict), sens 4 -> 0.17, sens 10 -> 0.05
+    const dipTh=.25-.02*sens;
 
     for(let h=0;h<2;h++){
       const lm=hands[h],hs=handState[h];
@@ -434,16 +488,13 @@ function analyzeAI(){
       const handSize=Math.max(.05,Math.hypot(midMcp.x-wrist.x,midMcp.y-wrist.y));
       const wSpeed=now-hs.seen<200?Math.hypot(wrist.x-hs.wx,wrist.y-hs.wy)/handSize:1;
       hs.wx=wrist.x;hs.wy=wrist.y;hs.seen=now;
-      // Hand must be relatively steady (not sweeping/entering over the keyboard)
-      hs.steady=wSpeed<.14?Math.min(10,hs.steady+1):0;
+      hs.steady=wSpeed<.10?Math.min(10,hs.steady+1):0;
 
-      let bestF=-1,bestDip=0;
+      const rawDips=[0,0,0,0,0];
       for(let f=0;f<5;f++){
         const slot=h*5+f,st=tipState[slot];
         const tip=lm[TIPS[f]],mcp=lm[MCPS[f]];
-        const px=tip.x*ov.width,py=tip.y*ov.height;
-        const k=keyAt(px,py);
-        // Normalized finger extension (shortens when finger bends/taps down!) & relative Y
+        const k=keyAt(tip.x*ov.width,tip.y*ov.height);
         const relExt=Math.hypot(tip.x-mcp.x,tip.y-mcp.y)/handSize;
         const relY=(tip.y-mcp.y)/handSize;
         const fresh=now-st.seen<200;
@@ -452,42 +503,44 @@ function analyzeAI(){
           st.relExt=relExt;st.relY=relY;st.seen=now;st.key=k;st.dip=0;st.pressed=false;
           continue;
         }
-        // Positive dip when finger curls inward (ext shrinks) OR dips downward relative to knuckle
         const dCurl=st.relExt-relExt;
         const dDown=relY-st.relY;
-        const dip=Math.max(dCurl,dDown);
-        // Smooth baseline slowly
-        st.relExt=st.relExt*.72+relExt*.28;
-        st.relY=st.relY*.72+relY*.28;
+        rawDips[f]=Math.max(dCurl,dDown);
+        st.relExt=st.relExt*.78+relExt*.22;
+        st.relY=st.relY*.78+relY*.22;
         st.seen=now;
-        st.dip=dip;
-
         if(st.pressed&&(k!==st.key||now-st.lastPress>300))st.pressed=false;
         st.key=k;
-
-        // Track the SINGLE strongest finger dip on this hand (prevents chord-spam!)
-        if(trig==='press'&&hs.steady>=2&&k>=0&&!st.pressed&&dip>dipTh&&dip>bestDip&&now-st.lastPress>220){
-          bestDip=dip;bestF=f;
+      }
+      // Subtract median dip of all 5 fingers to cancel whole-hand tilt/hover!
+      const sorted=[...rawDips].sort((a,b)=>a-b);
+      const med=sorted[2];
+      let bestF=-1,bestDip=0;
+      for(let f=0;f<5;f++){
+        const slot=h*5+f,st=tipState[slot];
+        const netDip=rawDips[f]-med;
+        st.dip=netDip;
+        if(trig==='press'&&hs.steady>=3&&st.key>=0&&!st.pressed&&netDip>dipTh&&netDip>bestDip&&now-st.lastPress>240){
+          bestDip=netDip;bestF=f;
         }
       }
       if(bestF>=0){
         const st=tipState[h*5+bestF],k=st.key;
         st.pressed=true;st.lastPress=now;
-        if(now-(last[k]||0)>140){
+        if(now-(last[k]||0)>150){
           last[k]=now;down[k]=true;noteOn(k);
         }
       }
     }
   }
 
-  // Microphone tap mode: 100% silent while hovering; triggers ONLY when a tap sound is heard!
+  // Microphone tap mode: 100% silent while hovering; triggers ONLY on real tap sound!
   if(trig==='mic'&&micAnalyser){
     if(detectMicTap(now)){
       let bestSlot=-1,bestScore=-999;
       for(let i=0;i<10;i++){
         const st=tipState[i];
         if(st.key>=0&&now-st.seen<220){
-          // Prefer finger that just dipped/curled most, tie-break by index finger (slot 1 or 6)
           const isIdx=(i%5===1)?.02:0;
           const sc=st.dip+isIdx;
           if(sc>bestScore){bestScore=sc;bestSlot=i}
@@ -515,19 +568,30 @@ function analyzeAI(){
 }
 
 function analyzeColor(){
-  const s=proc.width/ov.width;
-  const rx=Math.floor(rect.x*s),ry=Math.floor(rect.y*s);
-  const rw=Math.max(8,Math.min(proc.width-rx,Math.round(rect.w*s)));
-  const rh=Math.max(4,Math.min(proc.height-ry,Math.round(rect.h*s)));
+  if(!H)return;
   pc.drawImage(video,0,0,proc.width,proc.height);
-  const d=pc.getImageData(rx,ry,rw,rh).data,n=rw*rh;
+  const d=pc.getImageData(0,0,proc.width,proc.height).data;
+  const sx=proc.width/ov.width,sy=proc.height/ov.height;
+  // Sample fixed grid inside the perspective quad (160 x 40)
+  const GW=160,GH=40,n=GW*GH;
+  const curR=new Float32Array(n),curG=new Float32Array(n),curB=new Float32Array(n);
+  for(let gy=0;gy<GH;gy++){
+    const v=(gy+.5)/GH;
+    for(let gx=0;gx<GW;gx++){
+      const u=(gx+.5)/GW;
+      const p=uvToPx(u,v);
+      const px=Math.max(0,Math.min(proc.width-1,Math.round(p.x*sx)));
+      const py=Math.max(0,Math.min(proc.height-1,Math.round(p.y*sy)));
+      const idx=(py*proc.width+px)*4,i=gy*GW+gx;
+      curR[i]=d[idx];curG[i]=d[idx+1];curB[i]=d[idx+2];
+    }
+  }
   if(state==='cal'){
     if(!accR||accR.length!==n){accR=new Float32Array(n);accG=new Float32Array(n);accB=new Float32Array(n);calN=0}
-    for(let i=0;i<n;i++){accR[i]+=d[i*4];accG[i]+=d[i*4+1];accB[i]+=d[i*4+2]}
+    for(let i=0;i<n;i++){accR[i]+=curR[i];accG[i]+=curG[i];accB[i]+=curB[i]}
     if(++calN>=18){
       baseR=accR.map(v=>v/18);baseG=accG.map(v=>v/18);baseB=accB.map(v=>v/18);
-      accR=accG=accB=null;
-      setState('ready');
+      accR=accG=accB=null;setState('ready');
     }
     return;
   }
@@ -535,15 +599,12 @@ function analyzeColor(){
   const diffTh=85-sens*5;
   const on=.20-.015*sens,off=on*.55,now=performance.now();
   keys.forEach((z,k)=>{
-    const mb=mapBox(z.x0,z.sy0,z.x1,z.sy1);
-    const w=mb.ux1-mb.ux0,h=mb.uy1-mb.uy0;
-    const x0=Math.floor((mb.ux0+w*.12)*rw),x1=Math.floor((mb.ux1-w*.12)*rw);
-    const y0=Math.floor((mb.uy0+h*.08)*rh),y1=Math.floor((mb.uy1-h*.08)*rh);
+    const x0=Math.floor((z.x0+(z.x1-z.x0)*.12)*GW),x1=Math.floor((z.x1-(z.x1-z.x0)*.12)*GW);
+    const y0=Math.floor((z.sy0+(z.sy1-z.sy0)*.08)*GH),y1=Math.floor((z.sy1-(z.sy1-z.sy0)*.08)*GH);
     let c=0,t=0;
     for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-      const i=y*rw+x;t++;
-      const diff=Math.abs(d[i*4]-baseR[i])+Math.abs(d[i*4+1]-baseG[i])+Math.abs(d[i*4+2]-baseB[i]);
-      if(diff>diffTh)c++;
+      const i=y*GW+x;t++;
+      if(Math.abs(curR[i]-baseR[i])+Math.abs(curG[i]-baseG[i])+Math.abs(curB[i]-baseB[i])>diffTh)c++;
     }
     cov[k]=t?c/t:0;
     if(!down[k]&&cov[k]>on&&now-(last[k]||0)>90){down[k]=true;last[k]=now;noteOn(k)}
@@ -551,39 +612,63 @@ function analyzeColor(){
   });
 }
 
+function strokePoly(pts,col,lw){
+  oc.beginPath();oc.moveTo(pts[0].x,pts[0].y);
+  for(let i=1;i<pts.length;i++)oc.lineTo(pts[i].x,pts[i].y);
+  oc.closePath();
+  oc.strokeStyle='#0f2338';oc.lineWidth=lw*2.6;oc.stroke();
+  oc.strokeStyle=col;oc.lineWidth=lw;oc.stroke();
+}
+
 function draw(){
   oc.clearRect(0,0,ov.width,ov.height);
-  const r=drag?{x:Math.min(drag.x0,drag.x1),y:Math.min(drag.y0,drag.y1),w:Math.abs(drag.x1-drag.x0),h:Math.abs(drag.y1-drag.y0)}:rect;
   const lw=Math.max(2,ov.width/400);
-  if(r){
-    const span=(rot===90||rot===270)?r.h:r.w;
+  const q=drag?[{x:Math.min(drag.x0,drag.x1),y:Math.min(drag.y0,drag.y1)},{x:Math.max(drag.x0,drag.x1),y:Math.min(drag.y0,drag.y1)},{x:Math.max(drag.x0,drag.x1),y:Math.max(drag.y0,drag.y1)},{x:Math.min(drag.x0,drag.x1),y:Math.max(drag.y0,drag.y1)}]:quad;
+  const hCur=drag?computeH(q):H;
+
+  if(q&&hCur){
+    const topLen=Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y);
+    const botLen=Math.hypot(q[2].x-q[3].x,q[2].y-q[3].y);
+    const span=(topLen+botLen)/2;
     oc.font='700 '+Math.round(Math.max(9,Math.min(ov.width/55,span/nKeys*.42)))+'px "Bricolage Grotesque",sans-serif';
     oc.textAlign='center';oc.textBaseline='middle';oc.lineJoin='round';
-    const box=(x,y,w,h,col='#ffd43b')=>{
-      oc.strokeStyle='#0f2338';oc.lineWidth=lw*2.6;oc.strokeRect(x,y,w,h);
-      oc.strokeStyle=col;oc.lineWidth=lw;oc.strokeRect(x,y,w,h);
-    };
-    box(r.x,r.y,r.w,r.h);
+
     const on=.20-.015*sens;
     keys.forEach((z,k)=>{
       const yTop=mode==='color'&&!z.isBlack?z.sy0:z.y0;
       const yBot=mode==='color'&&!z.isBlack?z.sy1:z.y1;
-      const mb=mapBox(z.x0,yTop,z.x1,yBot);
-      const x=r.x+mb.ux0*r.w,y=r.y+mb.uy0*r.h,w=(mb.ux1-mb.ux0)*r.w,h=(mb.uy1-mb.uy0)*r.h;
+      const pts=[uvToPx(z.x0,yTop,hCur),uvToPx(z.x1,yTop,hCur),uvToPx(z.x1,yBot,hCur),uvToPx(z.x0,yBot,hCur)];
       if(state==='ready'&&!drag){
         const alpha=down[k]?.75:(mode==='color'?Math.min(1,(cov[k]||0)/on)*.45:0);
         if(alpha>0){
+          oc.beginPath();oc.moveTo(pts[0].x,pts[0].y);
+          for(let i=1;i<4;i++)oc.lineTo(pts[i].x,pts[i].y);
+          oc.closePath();
           oc.fillStyle=z.isBlack?'rgba(255,140,0,'+alpha+')':'rgba(255,212,59,'+alpha+')';
-          oc.fillRect(x,y,w,h);
+          oc.fill();
         }
       }
-      box(x,y,w,h,z.isBlack?'#ff9f1c':'#ffd43b');
-      const tx=rot===90?x+w*.22:rot===270?x+w*.78:x+w/2;
-      const ty=rot===0?y+h*.82:rot===180?y+h*.18:y+h/2;
-      oc.lineWidth=lw*2.8;oc.strokeStyle='#0f2338';oc.strokeText(z.name,tx,ty);
-      oc.fillStyle='#fff';oc.fillText(z.name,tx,ty);
+      strokePoly(pts,z.isBlack?'#ff9f1c':'#ffd43b',lw);
+      const lp=uvToPx((z.x0+z.x1)/2,z.isBlack?(yTop+yBot)/2:yTop+(yBot-yTop)*.82,hCur);
+      oc.lineWidth=lw*2.8;oc.strokeStyle='#0f2338';oc.strokeText(z.name,lp.x,lp.y);
+      oc.fillStyle='#fff';oc.fillText(z.name,lp.x,lp.y);
     });
+    strokePoly(q,'#ffd43b',lw*1.2);
+
+    // Draw 4 draggable corner handles (scanner style)
+    if(!drag){
+      const hr=Math.max(10,ov.width/55);
+      q.forEach((p,i)=>{
+        oc.beginPath();oc.arc(p.x,p.y,hr,0,Math.PI*2);
+        oc.fillStyle=dragCorner===i?'#ffd43b':'#fbfcfd';
+        oc.fill();
+        oc.lineWidth=lw*2;oc.strokeStyle='#0f2338';oc.stroke();
+        oc.beginPath();oc.arc(p.x,p.y,hr*.35,0,Math.PI*2);
+        oc.fillStyle='#0f2338';oc.fill();
+      });
+    }
   }
+
   if(mode==='ai'&&hands.length){
     const rad=Math.max(6,ov.width/85);
     for(let h=0;h<hands.length;h++){
@@ -591,7 +676,7 @@ function draw(){
       for(let f=0;f<5;f++){
         const st=tipState[h*5+f];
         const px=lm[TIPS[f]].x*ov.width,py=lm[TIPS[f]].y*ov.height;
-        const isPress=trig==='hover'?(r&&px>=r.x&&px<=r.x+r.w&&py>=r.y&&py<=r.y+r.h):(st&&st.pressed);
+        const isPress=trig==='hover'?(keyAt(px,py)>=0):(st&&st.pressed);
         oc.beginPath();oc.arc(px,py,isPress?rad*1.25:rad,0,Math.PI*2);
         oc.fillStyle=isPress?'#ffd43b':'rgba(34,197,94,.4)';
         oc.fill();
@@ -607,15 +692,15 @@ function loop(){
   if(ov.width!==video.videoWidth||ov.height!==video.videoHeight){
     ov.width=video.videoWidth;ov.height=video.videoHeight;
     proc.width=640;proc.height=Math.round(640*ov.height/ov.width);
-    if(baseR){baseR=baseG=baseB=null;if(mode==='color'&&rect)setState('drawn')}
+    if(baseR){baseR=baseG=baseB=null;if(mode==='color'&&quad)setState('drawn')}
   }
   if(mode==='ai')analyzeAI();
-  else if(rect)analyzeColor();
+  else if(quad)analyzeColor();
   draw();
 }
 
 async function cam(){
-  initAudio();
+  initAudio(!!micAnalyser);
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     $('#hint').textContent='Browser ini tidak mengizinkan kamera. Buka lewat alamat HTTPS.';return;
   }
@@ -630,23 +715,30 @@ async function cam(){
     return;
   }
   video.srcObject=stream;await video.play();
-  rect=null;baseR=baseG=baseB=null;releaseAll();setState('live');
+  quad=null;H=null;baseR=baseG=baseB=null;releaseAll();setState('live');
   $('#bCam').disabled=true;
 }
 
 $('#bCam').onclick=cam;
 $('#bMic').onclick=async()=>{if(micAnalyser)stopMic();else await startMic()};
-$('#bTest').onclick=()=>{initAudio();if(keys.length)noteOn(0)};
+$('#bTest').onclick=()=>{initAudio(!!micAnalyser);if(keys.length)noteOn(0)};
 $('#bSw').onclick=()=>{facing=facing==='user'?'environment':'user';cam()};
-$('#bCal').onclick=()=>{initAudio();accR=accG=accB=null;calN=0;releaseAll();setState('cal')};
-$('#bRot').onclick=()=>{rot=(rot+90)%360;$('#bRot').textContent='Putar 90° ('+rot+'°)';releaseAll()};
-$('#bClr').onclick=()=>{rect=null;baseR=baseG=baseB=null;releaseAll();setState('live')};
+$('#bCal').onclick=()=>{initAudio(false);accR=accG=accB=null;calN=0;releaseAll();setState('cal')};
+$('#bRot').onclick=()=>{
+  if(!quad)return;
+  // Rotate the 4 corners clockwise so keys follow any side of the paper
+  quad=[quad[3],quad[0],quad[1],quad[2]];
+  H=computeH(quad);
+  baseR=baseG=baseB=null;releaseAll();
+  if(mode==='color'&&state==='ready')setState('drawn');
+};
+$('#bClr').onclick=()=>{quad=null;H=null;baseR=baseG=baseB=null;releaseAll();setState('live')};
 $('#mode').onchange=e=>{
   mode=e.target.value;
   releaseAll();
   if(mode!=='ai')stopMic();
   if(mode==='ai'&&!aiReady&&!aiFailed)loadAI();
-  if(rect)setState(mode==='ai'?'ready':'drawn');
+  if(quad)setState(mode==='ai'?'ready':'drawn');
   else setState(state);
 };
 $('#trig').onchange=e=>{
