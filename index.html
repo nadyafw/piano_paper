@@ -18,7 +18,7 @@ h1{font-size:clamp(28px,6vw,44px);line-height:1.05;margin:0 0 4px;font-weight:80
 video{display:none;width:100%;height:auto}
 .live video{display:block}.live .ph{display:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-.meta{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:14px 0 4px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:14px 0 4px}
 .hint{margin:0;font-weight:600;min-height:1.5em;flex:1 1 260px}
 .badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--muted)}
 .badge.ok{border-color:var(--ok);color:var(--ok);background:#ecfdf5}
@@ -48,6 +48,7 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
 <div class="meta">
   <p class="hint" id="hint" aria-live="polite"></p>
   <span class="badge" id="aiStatus">AI Jari: memuat…</span>
+  <span class="badge" id="micStatus" style="display:none">Mic: mati</span>
 </div>
 <div class="bar">
   <button class="pri" id="bCam">Nyalakan kamera</button>
@@ -64,6 +65,13 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
       <option value="color">Warna RGB (Kalibrasi)</option>
     </select>
   </label>
+  <label id="trigWrap">Cara tekan (AI)
+    <select id="trig">
+      <option value="press">Gerakan tekan jari (anti melayang)</option>
+      <option value="mic">Ketukan meja + AI (pakai mikrofon)</option>
+      <option value="hover">Sentuh area langsung</option>
+    </select>
+  </label>
   <label>Template
     <select id="pre">
       <option value="12">12 tuts (1 lembar, mulai C4)</option>
@@ -71,42 +79,52 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
     </select>
   </label>
   <label>Jumlah tuts: <b id="nv">12</b><input id="nK" type="range" min="5" max="36" value="12"></label>
-  <label>Sensitivitas: <b id="sv">6</b><input id="sens" type="range" min="1" max="10" value="6"></label>
+  <label>Sensitivitas: <b id="sv">5</b><input id="sens" type="range" min="1" max="10" value="5"></label>
   <label class="row"><input id="blk" type="checkbox" checked> Tuts hitam</label>
   <label class="row"><input id="flip" type="checkbox"> Balik urutan nada kiri–kanan</label>
 </div>
 <ul class="tips">
-  <li><b>Mode AI Deteksi Jari (default):</b> Setelah menyalakan kamera, cukup tarik kotak mengikuti garis tepi keyboard di kertas — langsung siap dimainkan tanpa kalibrasi!</li>
-  <li>Titik hijau/kuning di ujung jari menandakan tangan terdeteksi. Pastikan seluruh telapak dan jari terlihat jelas oleh kamera.</li>
-  <li><b>Mode Warna RGB:</b> Cocok jika internet lambat/offline. Setelah tarik kotak, jauhkan tangan lalu tekan <b>Kalibrasi</b>.</li>
-  <li>Nada bunyi sendiri: turunkan sensitivitas. Tidak bunyi saat ditekan: naikkan sensitivitas.</li>
+  <li><b>Gerakan tekan jari (default):</b> Tangan melayang di atas tuts tidak akan berbunyi. Ketuk/tekan jari ke bawah di tuts untuk membunyikan nada.</li>
+  <li><b>Ketukan meja + AI (paling akurat):</b> Menggunakan mikrofon untuk mendengar suara ketukan jari di kertas/meja, lalu membunyikan tuts di bawah ujung jari.</li>
+  <li>Lingkaran <b>hijau transparan</b> = jari melayang, lingkaran <b>kuning penuh</b> = jari menekan.</li>
+  <li>Masih bunyi saat melayang? Turunkan sensitivitas. Kurang peka saat ditekan? Naikkan sensitivitas.</li>
 </ul>
 </main>
 <script type="module">
 const $=s=>document.querySelector(s);
-const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage'),aiBadge=$('#aiStatus');
+const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage');
+const aiBadge=$('#aiStatus'),micBadge=$('#micStatus');
 const proc=document.createElement('canvas'),pc=proc.getContext('2d',{willReadFrequently:true});
 const NAMES=['Do','Re','Mi','Fa','Sol','La','Si'],STEPS=[0,2,4,5,7,9,11];
 const TIPS=[4,8,12,16,20];
 const HAS_B=[1,1,0,1,1,1,0],BW=.6,BH=.6;
 
 let stream,facing='environment',actx,master,rect=null,drag=null,state='idle';
-let mode='ai',handLandmarker=null,aiReady=false,aiFailed=false;
+let mode='ai',trig='press',handLandmarker=null,aiReady=false,aiFailed=false;
 let hands=[],lastVideoTime=-1,lastTs=0;
 let baseR=null,baseG=null,baseB=null,accR=null,accG=null,accB=null,calN=0;
-let nKeys=12,baseMidi=60,black=true,sens=6,flip=false;
+let nKeys=12,baseMidi=60,black=true,sens=5,flip=false;
 let keys=[],down=[],hold=[],last=[],cov=[],voices=[];
+
+// Per-fingertip state for press/dip detection (2 hands x 5 fingertips = 10 slots)
+const tipState=Array.from({length:10},()=>({x:0,y:0,z:0,seen:0,pressed:false,key:-1,lastPress:0,score:0}));
+
+// Microphone tap detector state
+let micStream=null,micAnalyser=null,micData=null,micNoise=0.01,lastTap=0,lastNoteTime=0;
 
 function getHint(s){
   if(s==='idle')return 'Nyalakan kamera, lalu arahkan ke kertas bergambar tuts.';
   if(s==='live')return 'Tarik kotak dari pojok kiri atas ke pojok kanan bawah gambar keyboard.';
   if(s==='drawn')return mode==='ai'
-    ?'Siap! Sentuh tuts dengan ujung jari (pastikan jari terlihat kamera).'
+    ?'Siap! Tekan tuts dengan ujung jari.'
     :'Jauhkan tangan dari kertas, lalu tekan Kalibrasi.';
   if(s==='cal')return 'Jauhkan tangan dari kertas sebentar…';
-  return mode==='ai'
-    ?'Siap! Sentuh tuts dengan ujung jari — titik ujung jari akan menyala saat terdeteksi.'
-    :'Siap! Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.';
+  if(mode==='ai'){
+    if(trig==='press')return 'Siap! Melayang = diam. Tekan/ketuk jari ke bawah di tuts untuk bunyi.';
+    if(trig==='mic')return 'Siap! Arahkan ujung jari ke tuts lalu ketuk kertas/meja hingga terdengar.';
+    return 'Siap! Arahkan ujung jari ke kotak tuts untuk bunyi.';
+  }
+  return 'Siap! Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.';
 }
 
 function setState(s){
@@ -115,6 +133,8 @@ function setState(s){
   $('#bSw').disabled=s==='idle';
   $('#bCal').disabled=mode==='ai'||!(s==='drawn'||s==='ready');
   $('#bClr').disabled=!rect;
+  $('#trigWrap').style.display=mode==='ai'?'':'none';
+  micBadge.style.display=mode==='ai'&&trig==='mic'?'':'none';
   stage.classList.toggle('live',s!=='idle');
 }
 
@@ -159,6 +179,7 @@ function initAudio(){
 
 function noteOn(k){
   initAudio();
+  lastNoteTime=performance.now();
   const f=440*Math.pow(2,(keys[k].midi-69)/12),t=actx.currentTime;
   const out=actx.createGain();
   out.gain.setValueAtTime(0,t);
@@ -183,7 +204,66 @@ function noteOff(k){
   voices[k]=null;
 }
 
-function releaseAll(){down.forEach((d,k)=>d&&noteOff(k));down=[];hold=[];cov=[]}
+function releaseAll(){
+  down.forEach((d,k)=>d&&noteOff(k));
+  down=[];hold=[];cov=[];
+  tipState.forEach(t=>{t.pressed=false;t.key=-1;t.score=0});
+}
+
+async function startMic(){
+  if(micAnalyser)return true;
+  initAudio();
+  micBadge.textContent='Mic: meminta izin…';
+  micBadge.classList.remove('ok');
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({
+      audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false},
+      video:false
+    });
+    const src=actx.createMediaStreamSource(micStream);
+    const hp=actx.createBiquadFilter();
+    hp.type='highpass';hp.frequency.value=1800;
+    micAnalyser=actx.createAnalyser();
+    micAnalyser.fftSize=512;
+    src.connect(hp);hp.connect(micAnalyser);
+    micData=new Float32Array(micAnalyser.fftSize);
+    micNoise=.01;
+    micBadge.textContent='Mic: aktif';
+    micBadge.classList.add('ok');
+    return true;
+  }catch(e){
+    micBadge.textContent='Mic ditolak';
+    $('#hint').textContent='Izin mikrofon ditolak. Beralih ke mode Gerakan tekan jari.';
+    trig='press';$('#trig').value='press';
+    setState(state);
+    return false;
+  }
+}
+
+function stopMic(){
+  if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}
+  micAnalyser=null;micData=null;
+  micBadge.textContent='Mic: mati';
+  micBadge.classList.remove('ok');
+}
+
+function detectMicTap(now){
+  if(!micAnalyser||!micData)return false;
+  micAnalyser.getFloatTimeDomainData(micData);
+  let peak=0;
+  for(let i=0;i<micData.length;i++){const a=Math.abs(micData[i]);if(a>peak)peak=a}
+  // Ignore brief speaker burst right after a note starts
+  if(now-lastNoteTime<85)return false;
+  const mult=4.6-sens*.28; // sens 5 -> 3.2x noise floor
+  const floor=.045-sens*.0032; // sens 5 -> 0.029
+  const isTap=peak>Math.max(floor,micNoise*mult)&&now-lastTap>110;
+  if(isTap){
+    lastTap=now;
+    return true;
+  }
+  micNoise=micNoise*.94+peak*.06;
+  return false;
+}
 
 async function loadAI(){
   aiBadge.textContent='AI Jari: memuat…';
@@ -198,9 +278,9 @@ async function loadAI(){
       },
       runningMode:'VIDEO',
       numHands:2,
-      minHandDetectionConfidence:.35,
-      minHandPresenceConfidence:.35,
-      minTrackingConfidence:.35
+      minHandDetectionConfidence:.4,
+      minHandPresenceConfidence:.4,
+      minTrackingConfidence:.4
     };
     try{
       handLandmarker=await mod.HandLandmarker.createFromOptions(vision,opts);
@@ -248,46 +328,132 @@ ov.onpointerup=()=>{
   }
 };
 
+function keyAt(px,py){
+  const nx=(px-rect.x)/rect.w,ny=(py-rect.y)/rect.h;
+  if(nx<0||nx>1||ny<0||ny>1)return -1;
+  for(let k=keys.length-1;k>=0;k--){
+    const z=keys[k];
+    if(nx>=z.x0&&nx<=z.x1&&ny>=z.y0&&ny<=z.y1)return k;
+  }
+  return -1;
+}
+
 function analyzeAI(){
   if(!aiReady||!handLandmarker)return;
+  const now=performance.now();
+  let newFrame=false;
   if(video.currentTime!==lastVideoTime){
     lastVideoTime=video.currentTime;
-    const ts=Math.max(lastTs+1,performance.now());
+    const ts=Math.max(lastTs+1,now);
     lastTs=ts;
     try{
       const res=handLandmarker.detectForVideo(video,ts);
       hands=res&&res.landmarks?res.landmarks:[];
+      newFrame=true;
     }catch(_){hands=[]}
   }
   if(!rect||state!=='ready')return;
-  const touched=new Uint8Array(keys.length);
-  const pad=(sens-5)*.004;
-  for(const lm of hands){
-    for(const ti of TIPS){
-      const px=lm[ti].x*ov.width,py=lm[ti].y*ov.height;
-      const nx=(px-rect.x)/rect.w,ny=(py-rect.y)/rect.h;
-      if(nx<-.02||nx>1.02||ny<-.02||ny>1.02)continue;
-      let hit=-1;
-      for(let k=keys.length-1;k>=0;k--){
-        const z=keys[k];
-        if(nx>=z.x0-pad&&nx<=z.x1+pad&&ny>=z.y0-pad&&ny<=z.y1+pad){hit=k;break}
+
+  if(trig==='hover'){
+    const touched=new Uint8Array(keys.length);
+    for(const lm of hands){
+      for(const ti of TIPS){
+        const k=keyAt(lm[ti].x*ov.width,lm[ti].y*ov.height);
+        if(k>=0)touched[k]=1;
       }
-      if(hit>=0)touched[hit]=1;
+    }
+    const needFrames=sens>=7?1:sens>=4?2:3;
+    keys.forEach((_,k)=>{
+      if(touched[k]){
+        hold[k]=(hold[k]||0)+1;cov[k]=1;
+        if(!down[k]&&hold[k]>=needFrames&&now-(last[k]||0)>90){down[k]=true;last[k]=now;noteOn(k)}
+      }else{
+        hold[k]=0;cov[k]=0;
+        if(down[k]){down[k]=false;noteOff(k)}
+      }
+    });
+    return;
+  }
+
+  // Update fingertip kinematics on each new video frame
+  const activeKey=new Uint8Array(keys.length);
+  if(newFrame){
+    // Threshold for downward press impulse (higher sens = smaller threshold)
+    const dipTh=.026-.0018*sens; // sens 5 -> 0.017
+    const relTh=-dipTh*.45;
+
+    for(let h=0;h<2;h++){
+      const lm=hands[h];
+      for(let f=0;f<5;f++){
+        const slot=h*5+f,st=tipState[slot];
+        if(!lm){st.pressed=false;st.key=-1;st.score=0;continue}
+        const tip=lm[TIPS[f]];
+        const px=tip.x*ov.width,py=tip.y*ov.height;
+        const k=keyAt(px,py);
+        const dx=tip.x-st.x,dy=tip.y-st.y,dz=tip.z-st.z;
+        const fresh=now-st.seen<220;
+        st.x=tip.x;st.y=tip.y;st.z=tip.z;st.seen=now;
+
+        if(!fresh||k<0){
+          st.pressed=false;st.key=k;st.score=0;
+          continue;
+        }
+
+        // Ignore fast sideways sweeps across keys
+        const horiz=Math.abs(dx);
+        // Pressing down toward desk: dz > 0 (away from overhead camera) OR dy > 0 (downward on angled camera)
+        const pressImpulse=horiz<.035?Math.max(dz*1.25,dy*1.55):0;
+        st.score=pressImpulse;
+
+        if(trig==='press'){
+          if(!st.pressed&&pressImpulse>dipTh&&now-st.lastPress>140){
+            st.pressed=true;st.key=k;st.lastPress=now;
+            if(now-(last[k]||0)>100){
+              last[k]=now;down[k]=true;noteOn(k);
+            }
+          }else if(st.pressed){
+            // Release when finger lifts (dz or dy reverses) or leaves key or after 380ms
+            const lift=Math.min(dz*1.25,dy*1.55);
+            if(k!==st.key||lift<relTh||now-st.lastPress>380){
+              st.pressed=false;
+            }
+          }
+        }
+        st.key=k;
+      }
     }
   }
-  const needFrames=sens>=7?1:sens>=4?2:3;
-  const now=performance.now();
-  keys.forEach((_,k)=>{
-    if(touched[k]){
-      hold[k]=(hold[k]||0)+1;
-      cov[k]=1;
-      if(!down[k]&&hold[k]>=needFrames&&now-(last[k]||0)>90){
-        down[k]=true;last[k]=now;noteOn(k);
+
+  // Microphone tap mode: trigger key under the most active fingertip in keyboard when a tap is heard
+  if(trig==='mic'){
+    if(detectMicTap(now)){
+      let bestSlot=-1,bestScore=-1;
+      for(let i=0;i<10;i++){
+        const st=tipState[i];
+        if(st.key>=0&&now-st.seen<180){
+          // Prefer fingertip with strongest recent downward motion or lowest on screen (largest y)
+          const sc=st.score*50+st.y;
+          if(sc>bestScore){bestScore=sc;bestSlot=i}
+        }
       }
-    }else{
-      hold[k]=0;cov[k]=0;
-      if(down[k]){down[k]=false;noteOff(k)}
+      if(bestSlot>=0){
+        const st=tipState[bestSlot],k=st.key;
+        st.pressed=true;st.lastPress=now;
+        last[k]=now;down[k]=true;noteOn(k);
+      }
     }
+    for(let i=0;i<10;i++){
+      if(tipState[i].pressed&&now-tipState[i].lastPress>220)tipState[i].pressed=false;
+    }
+  }
+
+  // Sync key highlight/release with tipState
+  for(let i=0;i<10;i++){
+    if(tipState[i].pressed&&tipState[i].key>=0)activeKey[tipState[i].key]=1;
+  }
+  keys.forEach((_,k)=>{
+    cov[k]=activeKey[k];
+    if(down[k]&&!activeKey[k]){down[k]=false;noteOff(k)}
   });
 }
 
@@ -309,7 +475,7 @@ function analyzeColor(){
     return;
   }
   if(state!=='ready'||!baseR||baseR.length!==n)return;
-  const diffTh=85-sens*5; // RGB Manhattan diff: sens 6 -> 55 (~18 per channel)
+  const diffTh=85-sens*5;
   const on=.20-.015*sens,off=on*.55,now=performance.now();
   keys.forEach((z,k)=>{
     const w=z.x1-z.x0,h=z.sy1-z.sy0;
@@ -357,15 +523,17 @@ function draw(){
     });
   }
   if(mode==='ai'&&hands.length){
-    const rad=Math.max(5,ov.width/90);
-    for(const lm of hands){
-      for(const ti of TIPS){
-        const px=lm[ti].x*ov.width,py=lm[ti].y*ov.height;
-        const inBox=r&&px>=r.x&&px<=r.x+r.w&&py>=r.y&&py<=r.y+r.h;
-        oc.beginPath();oc.arc(px,py,rad,0,Math.PI*2);
-        oc.fillStyle=inBox?'#ffd43b':'#22c55e';
+    const rad=Math.max(6,ov.width/85);
+    for(let h=0;h<hands.length;h++){
+      const lm=hands[h];
+      for(let f=0;f<5;f++){
+        const st=tipState[h*5+f];
+        const px=lm[TIPS[f]].x*ov.width,py=lm[TIPS[f]].y*ov.height;
+        const isPress=trig==='hover'?(r&&px>=r.x&&px<=r.x+r.w&&py>=r.y&&py<=r.y+r.h):(st&&st.pressed);
+        oc.beginPath();oc.arc(px,py,isPress?rad*1.25:rad,0,Math.PI*2);
+        oc.fillStyle=isPress?'#ffd43b':'rgba(34,197,94,.45)';
         oc.fill();
-        oc.lineWidth=lw*1.4;oc.strokeStyle='#0f2338';oc.stroke();
+        oc.lineWidth=lw*1.5;oc.strokeStyle=isPress?'#0f2338':'#15803d';oc.stroke();
       }
     }
   }
@@ -412,9 +580,18 @@ $('#bClr').onclick=()=>{rect=null;baseR=baseG=baseB=null;releaseAll();setState('
 $('#mode').onchange=e=>{
   mode=e.target.value;
   releaseAll();
+  if(mode!=='ai')stopMic();
+  else if(trig==='mic')startMic();
   if(mode==='ai'&&!aiReady&&!aiFailed)loadAI();
   if(rect)setState(mode==='ai'?'ready':'drawn');
   else setState(state);
+};
+$('#trig').onchange=async e=>{
+  trig=e.target.value;
+  releaseAll();
+  if(trig==='mic')await startMic();
+  else stopMic();
+  setState(state);
 };
 $('#pre').onchange=e=>{const v=+e.target.value;nKeys=v;baseMidi=v===36?36:60;$('#nK').value=v;$('#nv').textContent=v;build()};
 $('#nK').oninput=e=>{nKeys=+e.target.value;$('#nv').textContent=nKeys;build()};
