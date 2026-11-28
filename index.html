@@ -87,7 +87,7 @@ let keys=[];
 function build(){
   releaseAll();keys=[];
   const n=nKeys,wm=p=>baseMidi+12*Math.floor(p/7)+STEPS[p%7];
-  for(let c=0;c<n;c++){const p=flip?n-1-c:c;keys.push({x0:c/n,x1:(c+1)/n,y0:black?BH+.08:0,y1:black?.98:1,midi:wm(p),name:NAMES[p%7]+(p%7?'':baseMidi/12-1+Math.floor(p/7))})}
+  for(let c=0;c<n;c++){const p=flip?n-1-c:c;keys.push({x0:c/n,x1:(c+1)/n,y0:black?BH+.08:.45,y1:.98,midi:wm(p),name:NAMES[p%7]+(p%7?'':baseMidi/12-1+Math.floor(p/7))})}
   if(black)for(let c=0;c<n-1;c++){const p=flip?n-2-c:c;if(!HAS_B[p%7])continue;keys.push({x0:(c+1-BW/2)/n,x1:(c+1+BW/2)/n,y0:.02,y1:BH-.02,midi:wm(p)+1,name:NAMES[p%7]+'#'})}
 }
 function noteOn(k){
@@ -144,7 +144,7 @@ function analyze(){
     return;
   }
   if(state!=='ready'||!base||base.length!==n)return;
-  const on=.42-.035*sens,off=on*.6,now=performance.now();
+  const on=.30-.025*sens,off=on*.6,now=performance.now();
   keys.forEach((z,k)=>{
     const w=z.x1-z.x0,h=z.y1-z.y0;
     const x0=Math.floor((z.x0+w*.1)*rw),x1=Math.floor((z.x1-w*.1)*rw),y0=Math.floor((z.y0+h*.1)*rh),y1=Math.floor((z.y1-h*.1)*rh);
@@ -171,7 +171,7 @@ function draw(){
   keys.forEach((z,k)=>{
     const x=r.x+z.x0*r.w,y=r.y+z.y0*r.h,w=(z.x1-z.x0)*r.w,h=(z.y1-z.y0)*r.h;
     if(state==='ready'&&!drag){
-      oc.fillStyle=down[k]?'rgba(255,212,59,.8)':'rgba(255,212,59,'+Math.min(1,(cov[k]||0)*2)*.4+')';
+      oc.fillStyle=down[k]?'rgba(255,212,59,.8)':'rgba(255,212,59,'+Math.min(1,(cov[k]||0)/(.30-.025*sens))*.5+')';
       oc.fillRect(x,y,w,h);
     }
     box(x,y,w,h);
@@ -192,6 +192,7 @@ function loop(){
 }
 
 function initAudio(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
   if(!actx){
     actx=new(window.AudioContext||window.webkitAudioContext)();
     const comp=actx.createDynamicsCompressor();master=actx.createGain();master.gain.value=.7;
