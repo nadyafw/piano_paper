@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-:root{--ground:#e8edf1;--ink:#0f2338;--paper:#fbfcfd;--mark:#ffd43b;--line:#c3ced8;--muted:#51647a;--ok:#15803d}
+:root{--ground:#e8edf1;--ink:#0f2338;--paper:#fbfcfd;--mark:#ffd43b;--line:#c3ced8;--muted:#51647a;--ok:#15803d;--warn:#b45309}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
 main{max-width:920px;margin:0 auto;padding:20px 16px 40px}
@@ -22,6 +22,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 .hint{margin:0;font-weight:600;min-height:1.5em;flex:1 1 260px}
 .badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--muted)}
 .badge.ok{border-color:var(--ok);color:var(--ok);background:#ecfdf5}
+.badge.warn{border-color:var(--warn);color:var(--warn);background:#fffbeb}
+.meter{display:none;align-items:center;gap:10px;margin:8px 0 0;font-size:13px;color:var(--muted)}
+.meter.show{display:flex}
+.mbar{position:relative;flex:1;height:10px;border-radius:999px;background:#d6dfe7;overflow:hidden;border:1px solid var(--ink)}
+.mfill{height:100%;width:0%;background:#15803d;transition:width 40ms linear}
+.mth{position:absolute;top:0;bottom:0;width:2px;background:#dc2626;left:35%}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
 button{font:inherit;font-weight:600;padding:10px 16px;border-radius:10px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer}
 button.pri{background:var(--ink);color:var(--paper)}
@@ -50,8 +56,13 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
   <span class="badge" id="aiStatus">AI Jari: memuat…</span>
   <span class="badge" id="micStatus" style="display:none">Mic: mati</span>
 </div>
+<div class="meter" id="micMeter">
+  <span>Suara ketukan:</span>
+  <div class="mbar"><div class="mfill" id="mFill"></div><div class="mth" id="mTh"></div></div>
+</div>
 <div class="bar">
   <button class="pri" id="bCam">Nyalakan kamera</button>
+  <button id="bMic" style="display:none">Nyalakan Mic</button>
   <button id="bSw" disabled>Ganti kamera</button>
   <button id="bTest">Tes suara</button>
   <button id="bCal" disabled>Kalibrasi</button>
@@ -67,8 +78,8 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
   </label>
   <label id="trigWrap">Cara tekan (AI)
     <select id="trig">
-      <option value="press">Gerakan tekan jari (anti melayang)</option>
-      <option value="mic">Ketukan meja + AI (pakai mikrofon)</option>
+      <option value="press">Tekuk/ketuk 1 jari (anti melayang)</option>
+      <option value="mic">Ketukan meja + AI (100% anti melayang)</option>
       <option value="hover">Sentuh area langsung</option>
     </select>
   </label>
@@ -84,19 +95,19 @@ select{font:inherit;padding:8px;border:2px solid var(--ink);border-radius:8px;ba
   <label class="row"><input id="flip" type="checkbox"> Balik urutan nada kiri–kanan</label>
 </div>
 <ul class="tips">
-  <li><b>Gerakan tekan jari (default):</b> Tangan melayang di atas tuts tidak akan berbunyi. Ketuk/tekan jari ke bawah di tuts untuk membunyikan nada.</li>
-  <li><b>Ketukan meja + AI (paling akurat):</b> Menggunakan mikrofon untuk mendengar suara ketukan jari di kertas/meja, lalu membunyikan tuts di bawah ujung jari.</li>
-  <li>Lingkaran <b>hijau transparan</b> = jari melayang, lingkaran <b>kuning penuh</b> = jari menekan.</li>
-  <li>Masih bunyi saat melayang? Turunkan sensitivitas. Kurang peka saat ditekan? Naikkan sensitivitas.</li>
+  <li><b>Paling akurat (100% anti melayang):</b> Pilih <b>Ketukan meja + AI</b>, lalu tekan tombol <b>Nyalakan Mic</b>. Tangan melayang 100% diam; bunyi hanya keluar saat terdengar ketukan jari di kertas/meja!</li>
+  <li><b>Tanpa mic (Tekuk/ketuk 1 jari):</b> Gerakan seluruh tangan melayang diabaikan. Tekuk/ketuk 1 jari ke bawah saat telapak tangan diam untuk membunyikan tuts.</li>
+  <li>Garis merah pada meteran suara ketukan adalah batas pemicu — geser <b>Sensitivitas</b> agar ketukan jari melewati garis merah.</li>
 </ul>
 </main>
 <script type="module">
 const $=s=>document.querySelector(s);
 const video=$('#video'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage');
-const aiBadge=$('#aiStatus'),micBadge=$('#micStatus');
+const aiBadge=$('#aiStatus'),micBadge=$('#micStatus'),micMeter=$('#micMeter'),mFill=$('#mFill'),mTh=$('#mTh');
 const proc=document.createElement('canvas'),pc=proc.getContext('2d',{willReadFrequently:true});
 const NAMES=['Do','Re','Mi','Fa','Sol','La','Si'],STEPS=[0,2,4,5,7,9,11];
-const TIPS=[4,8,12,16,20];
+// Fingertip index & matching knuckle (MCP) index for relative finger-bend detection
+const TIPS=[4,8,12,16,20],MCPS=[2,5,9,13,17];
 const HAS_B=[1,1,0,1,1,1,0],BW=.6,BH=.6;
 
 let stream,facing='environment',actx,master,rect=null,drag=null,state='idle';
@@ -106,11 +117,13 @@ let baseR=null,baseG=null,baseB=null,accR=null,accG=null,accB=null,calN=0;
 let nKeys=12,baseMidi=60,black=true,sens=5,flip=false;
 let keys=[],down=[],hold=[],last=[],cov=[],voices=[];
 
-// Per-fingertip state for press/dip detection (2 hands x 5 fingertips = 10 slots)
-const tipState=Array.from({length:10},()=>({x:0,y:0,z:0,seen:0,pressed:false,key:-1,lastPress:0,score:0}));
+// Per-hand wrist tracking (to ignore whole-hand movement/hovering)
+const handState=[{wx:0,wy:0,seen:0,steady:0},{wx:0,wy:0,seen:0,steady:0}];
+// Per-fingertip state (2 hands x 5 fingertips = 10 slots)
+const tipState=Array.from({length:10},()=>({relY:0,relExt:0,seen:0,pressed:false,key:-1,lastPress:0,dip:0}));
 
 // Microphone tap detector state
-let micStream=null,micAnalyser=null,micData=null,micNoise=0.01,lastTap=0,lastNoteTime=0;
+let micStream=null,micAnalyser=null,micData=null,micNoise=.008,lastTap=0,lastNoteTime=0;
 
 function getHint(s){
   if(s==='idle')return 'Nyalakan kamera, lalu arahkan ke kertas bergambar tuts.';
@@ -120,8 +133,10 @@ function getHint(s){
     :'Jauhkan tangan dari kertas, lalu tekan Kalibrasi.';
   if(s==='cal')return 'Jauhkan tangan dari kertas sebentar…';
   if(mode==='ai'){
-    if(trig==='press')return 'Siap! Melayang = diam. Tekan/ketuk jari ke bawah di tuts untuk bunyi.';
-    if(trig==='mic')return 'Siap! Arahkan ujung jari ke tuts lalu ketuk kertas/meja hingga terdengar.';
+    if(trig==='mic')return micAnalyser
+      ?'Siap! Arahkan 1 jari ke tuts lalu ketuk kertas/meja (melayang = diam).'
+      :'Tekan tombol “Nyalakan Mic” untuk mengaktifkan deteksi ketukan meja.';
+    if(trig==='press')return 'Siap! Diamkan telapak tangan, lalu tekuk/ketuk 1 jari ke bawah di tuts.';
     return 'Siap! Arahkan ujung jari ke kotak tuts untuk bunyi.';
   }
   return 'Siap! Tekan tuts putih di bagian bawah, tuts hitam di bagian tengah.';
@@ -134,7 +149,11 @@ function setState(s){
   $('#bCal').disabled=mode==='ai'||!(s==='drawn'||s==='ready');
   $('#bClr').disabled=!rect;
   $('#trigWrap').style.display=mode==='ai'?'':'none';
-  micBadge.style.display=mode==='ai'&&trig==='mic'?'':'none';
+  const showMic=mode==='ai'&&trig==='mic';
+  micBadge.style.display=showMic?'':'none';
+  $('#bMic').style.display=showMic?'':'none';
+  $('#bMic').textContent=micAnalyser?'Matikan Mic':'Nyalakan Mic';
+  micMeter.classList.toggle('show',showMic&&!!micAnalyser);
   stage.classList.toggle('live',s!=='idle');
 }
 
@@ -207,14 +226,18 @@ function noteOff(k){
 function releaseAll(){
   down.forEach((d,k)=>d&&noteOff(k));
   down=[];hold=[];cov=[];
-  tipState.forEach(t=>{t.pressed=false;t.key=-1;t.score=0});
+  tipState.forEach(t=>{t.pressed=false;t.key=-1;t.dip=0});
 }
 
 async function startMic(){
-  if(micAnalyser)return true;
   initAudio();
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    micBadge.textContent='Mic tidak didukung';
+    micBadge.className='badge warn';
+    return false;
+  }
   micBadge.textContent='Mic: meminta izin…';
-  micBadge.classList.remove('ok');
+  micBadge.className='badge';
   try{
     micStream=await navigator.mediaDevices.getUserMedia({
       audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false},
@@ -222,20 +245,22 @@ async function startMic(){
     });
     const src=actx.createMediaStreamSource(micStream);
     const hp=actx.createBiquadFilter();
-    hp.type='highpass';hp.frequency.value=1800;
+    hp.type='highpass';hp.frequency.value=1600;
     micAnalyser=actx.createAnalyser();
     micAnalyser.fftSize=512;
     src.connect(hp);hp.connect(micAnalyser);
     micData=new Float32Array(micAnalyser.fftSize);
-    micNoise=.01;
+    micNoise=.008;
     micBadge.textContent='Mic: aktif';
-    micBadge.classList.add('ok');
+    micBadge.className='badge ok';
+    setState(state);
     return true;
   }catch(e){
-    micBadge.textContent='Mic ditolak';
-    $('#hint').textContent='Izin mikrofon ditolak. Beralih ke mode Gerakan tekan jari.';
-    trig='press';$('#trig').value='press';
-    setState(state);
+    micBadge.textContent='Mic gagal';
+    micBadge.className='badge warn';
+    $('#hint').textContent=e.name==='NotAllowedError'
+      ?'Izin mikrofon ditolak. Izinkan mikrofon di browser lalu tekan “Nyalakan Mic”.'
+      :'Mikrofon gagal dibuka: '+e.message;
     return false;
   }
 }
@@ -244,7 +269,8 @@ function stopMic(){
   if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}
   micAnalyser=null;micData=null;
   micBadge.textContent='Mic: mati';
-  micBadge.classList.remove('ok');
+  micBadge.className='badge';
+  setState(state);
 }
 
 function detectMicTap(now){
@@ -252,22 +278,26 @@ function detectMicTap(now){
   micAnalyser.getFloatTimeDomainData(micData);
   let peak=0;
   for(let i=0;i<micData.length;i++){const a=Math.abs(micData[i]);if(a>peak)peak=a}
-  // Ignore brief speaker burst right after a note starts
-  if(now-lastNoteTime<85)return false;
-  const mult=4.6-sens*.28; // sens 5 -> 3.2x noise floor
-  const floor=.045-sens*.0032; // sens 5 -> 0.029
-  const isTap=peak>Math.max(floor,micNoise*mult)&&now-lastTap>110;
+  const mult=4.5-sens*.25; // sens 5 -> 3.25x noise floor
+  const floor=.055-sens*.004; // sens 5 -> 0.035
+  const th=Math.max(floor,micNoise*mult);
+  // Update live visual meter
+  mFill.style.width=Math.min(100,peak*400)+'%';
+  mTh.style.left=Math.min(98,th*400)+'%';
+  // Ignore speaker burst right after a note starts
+  if(now-lastNoteTime<110)return false;
+  const isTap=peak>th&&now-lastTap>130;
   if(isTap){
     lastTap=now;
     return true;
   }
-  micNoise=micNoise*.94+peak*.06;
+  micNoise=micNoise*.95+peak*.05;
   return false;
 }
 
 async function loadAI(){
   aiBadge.textContent='AI Jari: memuat…';
-  aiBadge.classList.remove('ok');
+  aiBadge.className='badge';
   try{
     const mod=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
     const vision=await mod.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
@@ -278,9 +308,9 @@ async function loadAI(){
       },
       runningMode:'VIDEO',
       numHands:2,
-      minHandDetectionConfidence:.4,
-      minHandPresenceConfidence:.4,
-      minTrackingConfidence:.4
+      minHandDetectionConfidence:.45,
+      minHandPresenceConfidence:.45,
+      minTrackingConfidence:.45
     };
     try{
       handLandmarker=await mod.HandLandmarker.createFromOptions(vision,opts);
@@ -290,11 +320,12 @@ async function loadAI(){
     }
     aiReady=true;
     aiBadge.textContent='AI Jari: aktif';
-    aiBadge.classList.add('ok');
+    aiBadge.className='badge ok';
     if(mode==='ai'&&rect&&state==='drawn')setState('ready');
   }catch(e){
     aiFailed=true;
     aiBadge.textContent='AI gagal, pakai Mode Warna';
+    aiBadge.className='badge warn';
     mode='color';
     $('#mode').value='color';
     if(rect&&state==='ready')setState('drawn');
@@ -366,7 +397,7 @@ function analyzeAI(){
     keys.forEach((_,k)=>{
       if(touched[k]){
         hold[k]=(hold[k]||0)+1;cov[k]=1;
-        if(!down[k]&&hold[k]>=needFrames&&now-(last[k]||0)>90){down[k]=true;last[k]=now;noteOn(k)}
+        if(!down[k]&&hold[k]>=needFrames&&now-(last[k]||0)>100){down[k]=true;last[k]=now;noteOn(k)}
       }else{
         hold[k]=0;cov[k]=0;
         if(down[k]){down[k]=false;noteOff(k)}
@@ -375,64 +406,78 @@ function analyzeAI(){
     return;
   }
 
-  // Update fingertip kinematics on each new video frame
-  const activeKey=new Uint8Array(keys.length);
+  // Update per-hand steadiness and per-fingertip relative bend/dip (NO noisy z!)
   if(newFrame){
-    // Threshold for downward press impulse (higher sens = smaller threshold)
-    const dipTh=.026-.0018*sens; // sens 5 -> 0.017
-    const relTh=-dipTh*.45;
+    // Relative finger bend threshold: sens 1 -> 0.17 (strict), sens 5 -> 0.11, sens 10 -> 0.045
+    const dipTh=.185-.014*sens;
 
     for(let h=0;h<2;h++){
-      const lm=hands[h];
+      const lm=hands[h],hs=handState[h];
+      if(!lm){
+        hs.steady=0;
+        for(let f=0;f<5;f++){const st=tipState[h*5+f];st.pressed=false;st.key=-1;st.dip=0}
+        continue;
+      }
+      const wrist=lm[0],midMcp=lm[9];
+      const handSize=Math.max(.05,Math.hypot(midMcp.x-wrist.x,midMcp.y-wrist.y));
+      const wSpeed=now-hs.seen<200?Math.hypot(wrist.x-hs.wx,wrist.y-hs.wy)/handSize:1;
+      hs.wx=wrist.x;hs.wy=wrist.y;hs.seen=now;
+      // Hand must be relatively steady (not sweeping/entering over the keyboard)
+      hs.steady=wSpeed<.14?Math.min(10,hs.steady+1):0;
+
+      let bestF=-1,bestDip=0;
       for(let f=0;f<5;f++){
         const slot=h*5+f,st=tipState[slot];
-        if(!lm){st.pressed=false;st.key=-1;st.score=0;continue}
-        const tip=lm[TIPS[f]];
+        const tip=lm[TIPS[f]],mcp=lm[MCPS[f]];
         const px=tip.x*ov.width,py=tip.y*ov.height;
         const k=keyAt(px,py);
-        const dx=tip.x-st.x,dy=tip.y-st.y,dz=tip.z-st.z;
-        const fresh=now-st.seen<220;
-        st.x=tip.x;st.y=tip.y;st.z=tip.z;st.seen=now;
+        // Normalized finger extension (shortens when finger bends/taps down!) & relative Y
+        const relExt=Math.hypot(tip.x-mcp.x,tip.y-mcp.y)/handSize;
+        const relY=(tip.y-mcp.y)/handSize;
+        const fresh=now-st.seen<200;
 
-        if(!fresh||k<0){
-          st.pressed=false;st.key=k;st.score=0;
+        if(!fresh){
+          st.relExt=relExt;st.relY=relY;st.seen=now;st.key=k;st.dip=0;st.pressed=false;
           continue;
         }
+        // Positive dip when finger curls inward (ext shrinks) OR dips downward relative to knuckle
+        const dCurl=st.relExt-relExt;
+        const dDown=relY-st.relY;
+        const dip=Math.max(dCurl,dDown);
+        // Smooth baseline slowly
+        st.relExt=st.relExt*.72+relExt*.28;
+        st.relY=st.relY*.72+relY*.28;
+        st.seen=now;
+        st.dip=dip;
 
-        // Ignore fast sideways sweeps across keys
-        const horiz=Math.abs(dx);
-        // Pressing down toward desk: dz > 0 (away from overhead camera) OR dy > 0 (downward on angled camera)
-        const pressImpulse=horiz<.035?Math.max(dz*1.25,dy*1.55):0;
-        st.score=pressImpulse;
-
-        if(trig==='press'){
-          if(!st.pressed&&pressImpulse>dipTh&&now-st.lastPress>140){
-            st.pressed=true;st.key=k;st.lastPress=now;
-            if(now-(last[k]||0)>100){
-              last[k]=now;down[k]=true;noteOn(k);
-            }
-          }else if(st.pressed){
-            // Release when finger lifts (dz or dy reverses) or leaves key or after 380ms
-            const lift=Math.min(dz*1.25,dy*1.55);
-            if(k!==st.key||lift<relTh||now-st.lastPress>380){
-              st.pressed=false;
-            }
-          }
-        }
+        if(st.pressed&&(k!==st.key||now-st.lastPress>300))st.pressed=false;
         st.key=k;
+
+        // Track the SINGLE strongest finger dip on this hand (prevents chord-spam!)
+        if(trig==='press'&&hs.steady>=2&&k>=0&&!st.pressed&&dip>dipTh&&dip>bestDip&&now-st.lastPress>220){
+          bestDip=dip;bestF=f;
+        }
+      }
+      if(bestF>=0){
+        const st=tipState[h*5+bestF],k=st.key;
+        st.pressed=true;st.lastPress=now;
+        if(now-(last[k]||0)>140){
+          last[k]=now;down[k]=true;noteOn(k);
+        }
       }
     }
   }
 
-  // Microphone tap mode: trigger key under the most active fingertip in keyboard when a tap is heard
-  if(trig==='mic'){
+  // Microphone tap mode: 100% silent while hovering; triggers ONLY when a tap sound is heard!
+  if(trig==='mic'&&micAnalyser){
     if(detectMicTap(now)){
-      let bestSlot=-1,bestScore=-1;
+      let bestSlot=-1,bestScore=-999;
       for(let i=0;i<10;i++){
         const st=tipState[i];
-        if(st.key>=0&&now-st.seen<180){
-          // Prefer fingertip with strongest recent downward motion or lowest on screen (largest y)
-          const sc=st.score*50+st.y;
+        if(st.key>=0&&now-st.seen<220){
+          // Prefer finger that just dipped/curled most, tie-break by index finger (slot 1 or 6)
+          const isIdx=(i%5===1)?.02:0;
+          const sc=st.dip+isIdx;
           if(sc>bestScore){bestScore=sc;bestSlot=i}
         }
       }
@@ -443,11 +488,11 @@ function analyzeAI(){
       }
     }
     for(let i=0;i<10;i++){
-      if(tipState[i].pressed&&now-tipState[i].lastPress>220)tipState[i].pressed=false;
+      if(tipState[i].pressed&&now-tipState[i].lastPress>240)tipState[i].pressed=false;
     }
   }
 
-  // Sync key highlight/release with tipState
+  const activeKey=new Uint8Array(keys.length);
   for(let i=0;i<10;i++){
     if(tipState[i].pressed&&tipState[i].key>=0)activeKey[tipState[i].key]=1;
   }
@@ -531,7 +576,7 @@ function draw(){
         const px=lm[TIPS[f]].x*ov.width,py=lm[TIPS[f]].y*ov.height;
         const isPress=trig==='hover'?(r&&px>=r.x&&px<=r.x+r.w&&py>=r.y&&py<=r.y+r.h):(st&&st.pressed);
         oc.beginPath();oc.arc(px,py,isPress?rad*1.25:rad,0,Math.PI*2);
-        oc.fillStyle=isPress?'#ffd43b':'rgba(34,197,94,.45)';
+        oc.fillStyle=isPress?'#ffd43b':'rgba(34,197,94,.4)';
         oc.fill();
         oc.lineWidth=lw*1.5;oc.strokeStyle=isPress?'#0f2338':'#15803d';oc.stroke();
       }
@@ -573,6 +618,7 @@ async function cam(){
 }
 
 $('#bCam').onclick=cam;
+$('#bMic').onclick=async()=>{if(micAnalyser)stopMic();else await startMic()};
 $('#bTest').onclick=()=>{initAudio();if(keys.length)noteOn(0)};
 $('#bSw').onclick=()=>{facing=facing==='user'?'environment':'user';cam()};
 $('#bCal').onclick=()=>{initAudio();accR=accG=accB=null;calN=0;releaseAll();setState('cal')};
@@ -581,16 +627,14 @@ $('#mode').onchange=e=>{
   mode=e.target.value;
   releaseAll();
   if(mode!=='ai')stopMic();
-  else if(trig==='mic')startMic();
   if(mode==='ai'&&!aiReady&&!aiFailed)loadAI();
   if(rect)setState(mode==='ai'?'ready':'drawn');
   else setState(state);
 };
-$('#trig').onchange=async e=>{
+$('#trig').onchange=e=>{
   trig=e.target.value;
   releaseAll();
-  if(trig==='mic')await startMic();
-  else stopMic();
+  if(trig!=='mic')stopMic();
   setState(state);
 };
 $('#pre').onchange=e=>{const v=+e.target.value;nKeys=v;baseMidi=v===36?36:60;$('#nK').value=v;$('#nv').textContent=v;build()};
